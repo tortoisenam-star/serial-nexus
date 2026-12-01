@@ -10,7 +10,6 @@ interface NewSessionModalProps {
 
 export const NewSessionModal: React.FC<NewSessionModalProps> = ({ onClose }) => {
   const protocols = useNexusStore((s) => s.protocols);
-  const darkTheme = useNexusStore((s) => s.darkTheme);
   const setUiPatch = useNexusStore((s) => s.setUiPatch);
 
   const [ports, setPorts] = useState<SerialPortInfo[]>([]);
@@ -54,34 +53,36 @@ export const NewSessionModal: React.FC<NewSessionModalProps> = ({ onClose }) => 
     }
   };
 
-  const inputCls = darkTheme
-    ? 'bg-slate-950 border-slate-700 text-slate-200'
-    : 'bg-slate-50 border-slate-300 text-slate-900';
-
   return (
-    <div className="fixed inset-0 z-50 bg-black/65 flex items-center justify-center p-4">
+    <div
+      className="snx-modal-scrim fixed inset-0 z-50 flex items-center justify-center p-4"
+      onClick={onClose}
+    >
       <form
         onSubmit={handleSubmit}
-        className={`w-full max-w-md rounded-xl border p-5 shadow-2xl space-y-3 text-xs ${
-          darkTheme ? 'bg-slate-900 border-slate-700 text-slate-100' : 'bg-white border-slate-300 text-slate-900'
-        }`}
+        onClick={(e) => e.stopPropagation()}
+        className="snx-modal-card w-full max-w-md rounded-2xl p-5 space-y-3.5 text-xs"
       >
         <div className="flex items-center justify-between">
-          <h2 className="text-sm font-semibold flex items-center gap-2">
-            <Plus className="w-4 h-4 text-sky-400" /> 새 시리얼(COM) 포트 세션 추가
+          <h2 className="text-sm snx-heading flex items-center gap-2">
+            <Plus className="w-4 h-4" style={{ color: 'var(--accent-signal)' }} />
+            <span>새 시리얼(COM) 포트 세션 추가</span>
           </h2>
-          <button type="button" onClick={onClose} className="p-1 rounded hover:bg-slate-800 text-slate-400">
-            <X className="w-4 h-4" />
+          <button type="button" onClick={onClose} className="snx-btn p-1">
+            <X className="w-3.5 h-3.5" />
           </button>
         </div>
 
         <div>
-          <div className="flex items-center justify-between mb-1">
-            <label className="text-slate-400">포트 선택 (물리 COM & 내장 SIM://)</label>
+          <div className="flex items-center justify-between mb-1.5">
+            <label style={{ color: 'var(--text-secondary)' }}>
+              포트 선택 (물리 COM & 내장 SIM://)
+            </label>
             <button
               type="button"
               onClick={() => void loadPorts()}
-              className="flex items-center gap-1 text-sky-400 hover:underline"
+              className="flex items-center gap-1 text-[11px] font-medium snx-press"
+              style={{ color: 'var(--accent-signal)' }}
             >
               <RefreshCw className="w-3 h-3" /> 새로고침
             </button>
@@ -89,7 +90,7 @@ export const NewSessionModal: React.FC<NewSessionModalProps> = ({ onClose }) => 
           <select
             value={portPath}
             onChange={(e) => setPortPath(e.target.value)}
-            className={`w-full px-2.5 py-2 rounded border ${inputCls}`}
+            className="snx-input w-full px-2.5 py-2 rounded-lg text-xs"
           >
             {ports.map((p) => (
               <option key={p.path} value={p.path}>
@@ -99,34 +100,40 @@ export const NewSessionModal: React.FC<NewSessionModalProps> = ({ onClose }) => 
           </select>
         </div>
 
-        <div className="grid grid-cols-2 gap-2">
+        <div className="grid grid-cols-2 gap-2.5">
           <div>
-            <label className="block text-slate-400 mb-1">탭 표시 이름</label>
+            <label className="block mb-1" style={{ color: 'var(--text-secondary)' }}>
+              채널 표시 이름
+            </label>
             <input
               value={label}
               onChange={(e) => setLabel(e.target.value)}
               placeholder="예: COM3 · Main UART"
-              className={`w-full px-2.5 py-1.5 rounded border ${inputCls}`}
+              className="snx-input w-full px-2.5 py-1.5 rounded-lg text-xs"
             />
           </div>
           <div>
-            <label className="block text-slate-400 mb-1">Baudrate (직접 입력 가능)</label>
+            <label className="block mb-1" style={{ color: 'var(--text-secondary)' }}>
+              Baudrate (직접 입력 가능)
+            </label>
             <input
               type="number"
               value={baudRate}
               onChange={(e) => setBaudRate(Number(e.target.value) || 115200)}
-              className={`w-full px-2.5 py-1.5 mono rounded border ${inputCls}`}
+              className="snx-input w-full px-2.5 py-1.5 mono rounded-lg text-xs"
             />
           </div>
         </div>
 
-        <div className="grid grid-cols-3 gap-2">
+        <div className="grid grid-cols-3 gap-2.5">
           <div>
-            <label className="block text-slate-400 mb-1">동작 모드</label>
+            <label className="block mb-1" style={{ color: 'var(--text-secondary)' }}>
+              동작 모드
+            </label>
             <select
               value={mode}
               onChange={(e) => setMode(e.target.value as 'poller' | 'sniffer' | 'slave')}
-              className={`w-full px-2 py-1.5 rounded border ${inputCls}`}
+              className="snx-input w-full px-2 py-1.5 rounded-lg text-xs"
             >
               <option value="poller">Active Poller</option>
               <option value="sniffer">Passive Sniffer</option>
@@ -134,11 +141,13 @@ export const NewSessionModal: React.FC<NewSessionModalProps> = ({ onClose }) => 
             </select>
           </div>
           <div>
-            <label className="block text-slate-400 mb-1">Parity</label>
+            <label className="block mb-1" style={{ color: 'var(--text-secondary)' }}>
+              Parity
+            </label>
             <select
               value={parity}
               onChange={(e) => setParity(e.target.value as typeof parity)}
-              className={`w-full px-2 py-1.5 rounded border ${inputCls}`}
+              className="snx-input w-full px-2 py-1.5 rounded-lg text-xs"
             >
               <option value="none">None</option>
               <option value="even">Even</option>
@@ -148,11 +157,13 @@ export const NewSessionModal: React.FC<NewSessionModalProps> = ({ onClose }) => 
             </select>
           </div>
           <div>
-            <label className="block text-slate-400 mb-1">프로토콜 파서</label>
+            <label className="block mb-1" style={{ color: 'var(--text-secondary)' }}>
+              프로토콜 파서
+            </label>
             <select
               value={protocolId}
               onChange={(e) => setProtocolId(e.target.value)}
-              className={`w-full px-2 py-1.5 rounded border ${inputCls}`}
+              className="snx-input w-full px-2 py-1.5 rounded-lg text-xs"
             >
               {protocols.map((p) => (
                 <option key={p.id} value={p.id}>
@@ -163,20 +174,17 @@ export const NewSessionModal: React.FC<NewSessionModalProps> = ({ onClose }) => 
           </div>
         </div>
 
-        {err && <div className="p-2 rounded bg-rose-500/20 text-rose-300">{err}</div>}
+        {err && (
+          <div className="p-2.5 rounded-lg bg-rose-500/15 border border-rose-500/30 text-rose-400">
+            {err}
+          </div>
+        )}
 
         <div className="flex justify-end gap-2 pt-2">
-          <button
-            type="button"
-            onClick={onClose}
-            className="px-3 py-1.5 rounded border border-slate-700 text-slate-300"
-          >
+          <button type="button" onClick={onClose} className="snx-btn px-3 py-1.5 text-xs">
             취소
           </button>
-          <button
-            type="submit"
-            className="px-3 py-1.5 rounded bg-sky-600 hover:bg-sky-500 text-white font-medium"
-          >
+          <button type="submit" className="snx-btn-primary px-3.5 py-1.5 text-xs">
             생성 및 연결
           </button>
         </div>

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { CircleDot, Plug, PlugZap, Trash2 } from 'lucide-react';
 import type { SerialSessionSnapshot } from '@serial-nexus/shared';
 import { api } from '../api/client';
@@ -12,8 +12,11 @@ const STANDARD_BAUDS = [9600, 19200, 38400, 57600, 115200, 250000, 500000, 92160
 
 export const PortToolbar: React.FC<PortToolbarProps> = ({ session }) => {
   const protocols = useNexusStore((s) => s.protocols);
-  const darkTheme = useNexusStore((s) => s.darkTheme);
   const [customBaud, setCustomBaud] = useState(String(session.serialConfig.baudRate));
+
+  useEffect(() => {
+    setCustomBaud(String(session.serialConfig.baudRate));
+  }, [session.id, session.serialConfig.baudRate]);
 
   const toggleOpen = async () => {
     if (session.connected) await api.closePort(session.id);
@@ -33,38 +36,49 @@ export const PortToolbar: React.FC<PortToolbarProps> = ({ session }) => {
     });
   };
 
-  const surface = darkTheme ? 'bg-slate-900/90 border-slate-800' : 'bg-white border-slate-200';
-  const selectCls = darkTheme
-    ? 'bg-slate-950 border-slate-700 text-slate-200'
-    : 'bg-slate-50 border-slate-300 text-slate-900';
-
   return (
-    <div className={`flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg border text-xs ${surface}`}>
+    <div className="snx-panel rounded-xl px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs shrink-0">
       <div className="flex flex-wrap items-center gap-2">
         <button
+          type="button"
           onClick={() => void toggleOpen()}
-          className={`flex items-center gap-1.5 px-2.5 py-1 rounded font-semibold transition ${
-            session.connected
-              ? 'bg-emerald-600 hover:bg-emerald-500 text-white'
-              : 'bg-slate-700 hover:bg-sky-600 text-slate-100'
+          className={`px-2.5 py-1 text-xs ${
+            session.connected ? 'snx-btn' : 'snx-btn-primary'
           }`}
         >
-          {session.connected ? <PlugZap className="w-3.5 h-3.5" /> : <Plug className="w-3.5 h-3.5" />}
-          {session.connected ? '연결됨' : session.reconnecting ? '재연결 중...' : '연결 열기'}
+          {session.connected ? (
+            <PlugZap className="w-3.5 h-3.5 text-emerald-500" />
+          ) : (
+            <Plug className="w-3.5 h-3.5" />
+          )}
+          <span>
+            {session.connected ? '연결됨' : session.reconnecting ? '재연결 중...' : '연결 열기'}
+          </span>
         </button>
 
-        <span className="mono px-2 py-1 rounded bg-slate-950/60 border border-slate-800 text-sky-400">
+        <span
+          className="mono px-2 py-1 rounded-md text-[11px]"
+          style={{
+            background: 'var(--bg-subtle)',
+            border: '1px solid var(--border-subtle)',
+            color: 'var(--text-primary)',
+          }}
+        >
           {session.serialConfig.portPath}
         </span>
 
         {/* Baudrate preset + custom */}
         <div className="flex items-center gap-1">
           <select
-            value={STANDARD_BAUDS.includes(session.serialConfig.baudRate) ? session.serialConfig.baudRate : 'custom'}
+            value={
+              STANDARD_BAUDS.includes(session.serialConfig.baudRate)
+                ? session.serialConfig.baudRate
+                : 'custom'
+            }
             onChange={(e) => {
               if (e.target.value !== 'custom') applyBaud(Number(e.target.value));
             }}
-            className={`px-1.5 py-1 mono rounded border ${selectCls}`}
+            className="snx-input px-2 py-1 mono rounded-md text-xs"
           >
             {STANDARD_BAUDS.map((b) => (
               <option key={b} value={b}>
@@ -81,7 +95,7 @@ export const PortToolbar: React.FC<PortToolbarProps> = ({ session }) => {
             onKeyDown={(e) => {
               if (e.key === 'Enter') applyBaud(Number(customBaud));
             }}
-            className={`w-20 px-1.5 py-1 mono rounded border ${selectCls}`}
+            className="snx-input w-20 px-2 py-1 mono rounded-md text-xs"
             title="커스텀 보드레이트 입력 후 Enter"
           />
         </div>
@@ -94,7 +108,7 @@ export const PortToolbar: React.FC<PortToolbarProps> = ({ session }) => {
               mode: e.target.value as SerialSessionSnapshot['mode'],
             })
           }
-          className={`px-2 py-1 rounded border ${selectCls}`}
+          className="snx-input px-2 py-1 rounded-md text-xs"
         >
           <option value="poller">Active Poller</option>
           <option value="sniffer">Passive Sniffer</option>
@@ -107,7 +121,7 @@ export const PortToolbar: React.FC<PortToolbarProps> = ({ session }) => {
           onChange={(e) =>
             void api.updateSession(session.id, { protocolId: e.target.value })
           }
-          className={`px-2 py-1 rounded border ${selectCls}`}
+          className="snx-input px-2 py-1 rounded-md text-xs"
         >
           {protocols.map((p) => (
             <option key={p.id} value={p.id}>
@@ -116,63 +130,79 @@ export const PortToolbar: React.FC<PortToolbarProps> = ({ session }) => {
           ))}
         </select>
 
-        {/* RTS / DTR & Auto-Reconnect */}
-        <div className="flex items-center gap-1">
+        {/* RTS / DTR Hardware Pins */}
+        <div className="flex items-center gap-1 pl-1" style={{ borderLeft: '1px solid var(--border-subtle)' }}>
           <button
+            type="button"
             onClick={() => void api.setSignals(session.id, { rts: !session.serialConfig.rts })}
-            className={`px-2 py-1 rounded border mono text-[11px] ${
+            className="snx-btn px-2 py-1 mono text-[10.5px]"
+            style={
               session.serialConfig.rts
-                ? 'bg-sky-500/20 border-sky-500/50 text-sky-300'
-                : 'border-slate-700 text-slate-500'
-            }`}
+                ? { borderColor: 'var(--border-strong)', color: 'var(--text-primary)' }
+                : { color: 'var(--text-muted)', opacity: 0.6 }
+            }
           >
+            <span
+              className={`w-1.5 h-1.5 rounded-full ${
+                session.serialConfig.rts ? 'bg-emerald-500' : 'bg-zinc-500'
+              }`}
+            />
             RTS
           </button>
           <button
+            type="button"
             onClick={() => void api.setSignals(session.id, { dtr: !session.serialConfig.dtr })}
-            className={`px-2 py-1 rounded border mono text-[11px] ${
+            className="snx-btn px-2 py-1 mono text-[10.5px]"
+            style={
               session.serialConfig.dtr
-                ? 'bg-sky-500/20 border-sky-500/50 text-sky-300'
-                : 'border-slate-700 text-slate-500'
-            }`}
+                ? { borderColor: 'var(--border-strong)', color: 'var(--text-primary)' }
+                : { color: 'var(--text-muted)', opacity: 0.6 }
+            }
           >
+            <span
+              className={`w-1.5 h-1.5 rounded-full ${
+                session.serialConfig.dtr ? 'bg-emerald-500' : 'bg-zinc-500'
+              }`}
+            />
             DTR
           </button>
-          <span className="mono text-[10px] text-slate-400 ml-1">
+          <span className="mono text-[10.5px] ml-1" style={{ color: 'var(--text-muted)' }}>
             CTS:{session.modemSignals.cts ? '1' : '0'} DSR:{session.modemSignals.dsr ? '1' : '0'}
           </span>
         </div>
       </div>
 
       {/* Metrics + Record + Delete */}
-      <div className="flex flex-wrap items-center gap-2">
-        <div className="mono text-[11px] text-slate-400 flex items-center gap-2">
-          <span>TX:{session.metrics.txPackets}</span>
-          <span>RX:{session.metrics.rxPackets}</span>
-          <span>RTT:{session.metrics.avgRttMs}ms</span>
+      <div className="flex flex-wrap items-center gap-2.5">
+        <div className="mono text-[11px] flex items-center gap-2.5" style={{ color: 'var(--text-secondary)' }}>
+          <span>TX {session.metrics.txPackets}</span>
+          <span>RX {session.metrics.rxPackets}</span>
+          <span>RTT {session.metrics.avgRttMs}ms</span>
           <span className={session.metrics.crcErrors > 0 ? 'text-rose-400 font-semibold' : ''}>
-            CRC:{session.metrics.crcErrors}
+            CRC {session.metrics.crcErrors}
           </span>
           <span className={session.metrics.timeouts > 0 ? 'text-amber-400 font-semibold' : ''}>
-            TO:{session.metrics.timeouts}
+            TO {session.metrics.timeouts}
           </span>
         </div>
 
         <button
+          type="button"
           onClick={() => void toggleRecording()}
-          className={`flex items-center gap-1 px-2.5 py-1 rounded border font-medium transition ${
+          className={`px-2.5 py-1 text-xs ${
             session.recordingId
-              ? 'bg-rose-600 border-rose-500 text-white animate-pulse'
-              : 'border-slate-700 text-slate-300 hover:border-rose-500'
+              ? 'snx-btn !bg-rose-600 !border-rose-500 !text-white'
+              : 'snx-btn'
           }`}
         >
-          <CircleDot className="w-3.5 h-3.5" />
-          {session.recordingId ? '녹화 중지' : '녹화'}
+          <CircleDot className={`w-3.5 h-3.5 ${session.recordingId ? 'animate-pulse' : 'text-rose-400'}`} />
+          <span>{session.recordingId ? '녹화 중지' : '녹화'}</span>
         </button>
 
         <button
+          type="button"
           onClick={() => void api.deleteSession(session.id)}
-          className="p-1 rounded border border-slate-700 text-slate-400 hover:text-rose-400"
+          className="snx-btn p-1.5 hover:!text-rose-400"
           title="포트 세션 삭제"
         >
           <Trash2 className="w-3.5 h-3.5" />

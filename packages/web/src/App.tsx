@@ -1,31 +1,34 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Activity,
+  ChevronDown,
   CircleDot,
   Code2,
   Columns2,
-  Cpu,
   Download,
+  Eye,
+  EyeOff,
+  FolderOpen,
   Globe,
   Grid2x2,
   Layers,
   LineChart,
   Moon,
+  PanelLeft,
   Plus,
   Save,
   Sliders,
   Sun,
   Table2,
   Upload,
-  Wifi,
-  WifiOff,
   X,
 } from 'lucide-react';
-import type { ViewTabId, WorkspaceProfile } from '@serial-nexus/shared';
+import type { LayoutMode, ViewTabId, WorkspaceProfile } from '@serial-nexus/shared';
 import { api } from './api/client';
 import { NewSessionModal } from './components/NewSessionModal';
 import { PortToolbar } from './components/PortToolbar';
 import { RemoteConnectModal } from './components/RemoteConnectModal';
+import { BrandMark, SegmentedControl } from './components/ui/Primitives';
 import { ControlAutomationView } from './components/views/ControlAutomationView';
 import { PacketInspectorView } from './components/views/PacketInspectorView';
 import { ProtocolStudioView } from './components/views/ProtocolStudioView';
@@ -39,6 +42,13 @@ const VIEW_TABS: Array<{ id: ViewTabId; label: string; icon: React.ReactNode }> 
   { id: 'chart', label: '트렌드 차트', icon: <LineChart className="w-3.5 h-3.5" /> },
   { id: 'control', label: '폴러 · HIL · 시퀀스', icon: <Sliders className="w-3.5 h-3.5" /> },
   { id: 'studio', label: '프로토콜 스튜디오 · 녹화', icon: <Code2 className="w-3.5 h-3.5" /> },
+];
+
+const LAYOUT_OPTIONS: Array<{ id: LayoutMode; label: string; icon?: React.ReactNode }> = [
+  { id: 'unified', label: '통합 뷰', icon: <Layers className="w-3.5 h-3.5" /> },
+  { id: 'single', label: '단일 포트' },
+  { id: 'split-2', label: '2분할', icon: <Columns2 className="w-3.5 h-3.5" /> },
+  { id: 'split-4', label: '4분할', icon: <Grid2x2 className="w-3.5 h-3.5" /> },
 ];
 
 export const App: React.FC = () => {
@@ -55,17 +65,31 @@ export const App: React.FC = () => {
   const setActiveGroupRecording = useNexusStore((s) => s.setActiveGroupRecording);
   const applyWorkspaceSnapshot = useNexusStore((s) => s.applyWorkspaceSnapshot);
 
+  const [railOpen, setRailOpen] = useState(true);
   const [showRemoteModal, setShowRemoteModal] = useState(false);
   const [showNewSession, setShowNewSession] = useState(false);
+  const [showWorkspaceMenu, setShowWorkspaceMenu] = useState(false);
   const [profiles, setProfiles] = useState<
     Array<{ fileName: string; name: string; updatedAtMs: number; sessionCount: number }>
   >([]);
+  const workspaceMenuRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     const cleanup = initWs();
     void api.listProfiles().then(setProfiles).catch(() => {});
     return cleanup;
   }, [initWs]);
+
+  useEffect(() => {
+    if (!showWorkspaceMenu) return;
+    const onDown = (e: MouseEvent) => {
+      if (workspaceMenuRef.current && !workspaceMenuRef.current.contains(e.target as Node)) {
+        setShowWorkspaceMenu(false);
+      }
+    };
+    window.addEventListener('mousedown', onDown);
+    return () => window.removeEventListener('mousedown', onDown);
+  }, [showWorkspaceMenu]);
 
   const activeSession = sessions.find((s) => s.id === ui.activeTab) ?? null;
 
@@ -82,12 +106,14 @@ export const App: React.FC = () => {
   };
 
   const toggleUnifiedPort = (id: string) => {
-    const cur = ui.unifiedPortIds;
+    const allIds = sessions.map((s) => s.id);
+    const cur = ui.unifiedPortIds.length > 0 ? ui.unifiedPortIds : allIds;
     const next = cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id];
     setUiPatch({ unifiedPortIds: next });
   };
 
   const handleSaveProfile = async () => {
+    setShowWorkspaceMenu(false);
     const name = window.prompt('저장할 워크스페이스 프로필 이름을 입력하세요:', 'My Embedded Bench');
     if (!name) return;
     await api.saveProfile(name);
@@ -95,6 +121,7 @@ export const App: React.FC = () => {
   };
 
   const handleExportWorkspace = async () => {
+    setShowWorkspaceMenu(false);
     const wp = await api.getWorkspace();
     const blob = new Blob([JSON.stringify(wp, null, 2)], { type: 'application/json' });
     const a = document.createElement('a');
@@ -109,6 +136,7 @@ export const App: React.FC = () => {
     const parsed = JSON.parse(await f.text()) as WorkspaceProfile;
     const applied = await api.applyWorkspace(parsed);
     applyWorkspaceSnapshot(applied);
+    setShowWorkspaceMenu(false);
     ev.target.value = '';
   };
 
@@ -140,369 +168,459 @@ export const App: React.FC = () => {
     setUiPatch({ splitPanes: next });
   };
 
-  const bgMain = darkTheme ? 'bg-[#0b111b] text-slate-100' : 'bg-slate-100 text-slate-900';
-  const topBarBg = darkTheme ? 'bg-slate-950 border-slate-800' : 'bg-white border-slate-200';
+  const handleLayoutChange = (nextMode: LayoutMode) => {
+    if (nextMode === 'unified') {
+      setUiPatch({ layoutMode: 'unified', activeTab: 'UNIFIED' });
+    } else if (nextMode === 'single') {
+      setUiPatch({
+        layoutMode: 'single',
+        activeTab: ui.activeTab === 'UNIFIED' ? sessions[0]?.id || 'UNIFIED' : ui.activeTab,
+      });
+    } else {
+      setUiPatch({ layoutMode: nextMode });
+    }
+  };
+
+  const includedCount =
+    ui.unifiedPortIds.length > 0
+      ? sessions.filter((s) => ui.unifiedPortIds.includes(s.id)).length
+      : sessions.length;
 
   return (
-    <div className={`h-screen w-screen flex flex-col overflow-hidden ${bgMain}`}>
-      {/* Top Application Bar */}
-      <header className={`flex flex-wrap items-center justify-between gap-2 px-3 py-2 border-b ${topBarBg}`}>
-        <div className="flex items-center gap-3">
+    <div
+      className="h-screen w-screen flex flex-col overflow-hidden"
+      style={{ background: 'var(--bg-app)', color: 'var(--text-primary)' }}
+    >
+      {/* 44px Translucent Instrument Top Bar */}
+      <header
+        className="h-11 shrink-0 px-3 flex items-center justify-between gap-3 snx-glass z-30"
+        style={{ borderBottom: '1px solid var(--border-subtle)' }}
+      >
+        <div className="flex items-center gap-2.5 min-w-0">
+          <button
+            type="button"
+            onClick={() => setRailOpen((v) => !v)}
+            className="snx-btn p-1.5"
+            title={railOpen ? '채널 레일 숨기기' : '채널 레일 열기'}
+          >
+            <PanelLeft className="w-3.5 h-3.5" />
+          </button>
+
           <div className="flex items-center gap-2">
-            <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-sky-500 to-emerald-500 flex items-center justify-center text-white shadow">
-              <Cpu className="w-4 h-4" />
-            </div>
-            <div>
-              <div className="text-sm font-bold tracking-tight leading-none">Serial Nexus</div>
-              <div className="text-[10px] text-slate-400">Multi-UART Embedded Workbench</div>
-            </div>
+            <BrandMark className="w-6 h-6 shrink-0" />
+            <span className="text-[13.5px] snx-heading tracking-tight whitespace-nowrap">
+              Serial Nexus
+            </span>
           </div>
 
-          <span
-            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium ${
-              wsConnected
-                ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
-                : 'bg-rose-500/15 text-rose-400 border border-rose-500/30'
-            }`}
+          <div
+            className="hidden sm:flex items-center gap-1.5 pl-2 ml-0.5 text-[11px] mono"
+            style={{
+              borderLeft: '1px solid var(--border-subtle)',
+              color: 'var(--text-secondary)',
+            }}
           >
-            {wsConnected ? <Wifi className="w-3 h-3" /> : <WifiOff className="w-3 h-3" />}
-            {wsConnected ? 'LIVE' : 'OFFLINE'}
-          </span>
-
-          {/* Layout Mode Switcher */}
-          <div className="flex items-center rounded-lg border border-slate-800 overflow-hidden text-xs">
-            <button
-              onClick={() =>
-                setUiPatch({
-                  layoutMode: 'unified',
-                  activeTab: 'UNIFIED',
-                })
-              }
-              className={`flex items-center gap-1 px-2.5 py-1 ${
-                ui.layoutMode === 'unified'
-                  ? 'bg-sky-600 text-white'
-                  : 'text-slate-400 hover:text-slate-200'
+            <span
+              className={`w-1.5 h-1.5 rounded-full ${
+                wsConnected ? 'bg-emerald-500' : 'bg-rose-500'
               }`}
-              title="모든 COM 포트 시간 동기화 통합 뷰"
-            >
-              <Layers className="w-3.5 h-3.5" /> 통합 뷰
-            </button>
-            <button
-              onClick={() =>
-                setUiPatch({
-                  layoutMode: 'single',
-                  activeTab: ui.activeTab === 'UNIFIED' ? sessions[0]?.id || 'UNIFIED' : ui.activeTab,
-                })
-              }
-              className={`flex items-center gap-1 px-2.5 py-1 ${
-                ui.layoutMode === 'single'
-                  ? 'bg-sky-600 text-white'
-                  : 'text-slate-400 hover:text-slate-200'
-              }`}
-              title="선택한 COM 포트 단일 집중 뷰"
-            >
-              단일 포트
-            </button>
-            <button
-              onClick={() => setUiPatch({ layoutMode: 'split-2' })}
-              className={`flex items-center gap-1 px-2.5 py-1 ${
-                ui.layoutMode === 'split-2'
-                  ? 'bg-sky-600 text-white'
-                  : 'text-slate-400 hover:text-slate-200'
-              }`}
-              title="2분할 비교 화면"
-            >
-              <Columns2 className="w-3.5 h-3.5" /> 2분할
-            </button>
-            <button
-              onClick={() => setUiPatch({ layoutMode: 'split-4' })}
-              className={`flex items-center gap-1 px-2.5 py-1 ${
-                ui.layoutMode === 'split-4'
-                  ? 'bg-sky-600 text-white'
-                  : 'text-slate-400 hover:text-slate-200'
-              }`}
-              title="4분할 멀티 타일 화면"
-            >
-              <Grid2x2 className="w-3.5 h-3.5" /> 4분할
-            </button>
+            />
+            <span>{wsConnected ? 'Live' : 'Offline'}</span>
           </div>
         </div>
 
-        {/* Global Controls */}
-        <div className="flex flex-wrap items-center gap-1.5 text-xs">
+        {/* Center Segmented Layout Switcher */}
+        <div className="hidden md:flex items-center">
+          <SegmentedControl
+            options={LAYOUT_OPTIONS}
+            value={ui.layoutMode}
+            onChange={handleLayoutChange}
+            size="sm"
+          />
+        </div>
+
+        {/* Right Controls */}
+        <div className="flex items-center gap-1.5 text-xs">
           <button
+            type="button"
             onClick={() => void toggleGroupRecording()}
-            className={`flex items-center gap-1 px-2.5 py-1 rounded border font-medium transition ${
+            className={`px-2.5 py-1.5 text-xs ${
               activeGroupRecording
-                ? 'bg-rose-600 border-rose-500 text-white animate-pulse'
-                : 'border-slate-700 text-slate-300 hover:border-rose-500'
+                ? 'snx-btn !bg-rose-600 !border-rose-500 !text-white'
+                : 'snx-btn'
             }`}
-            title="선택된 모든 COM 포트를 단일 시간축 SQLite DB에 동기 녹화"
+            title="선택된 모든 COM 포트를 단일 SQLite 타임라인으로 동기 녹화"
           >
-            <CircleDot className="w-3.5 h-3.5" />
-            {activeGroupRecording ? '그룹 녹화 중지' : '그룹 동기화 녹화'}
+            <CircleDot className={`w-3.5 h-3.5 ${activeGroupRecording ? 'animate-pulse' : 'text-rose-400'}`} />
+            <span className="hidden sm:inline">
+              {activeGroupRecording ? '그룹 녹화 중지' : '그룹 녹화'}
+            </span>
           </button>
 
-          {/* Profiles */}
-          {profiles.length > 0 && (
-            <select
-              value=""
-              onChange={(e) => {
-                if (e.target.value) void api.loadProfile(e.target.value).then(applyWorkspaceSnapshot);
-              }}
-              className="px-2 py-1 rounded border border-slate-700 bg-slate-900 text-slate-300"
+          {/* Origin-Aware Workspace Popover */}
+          <div className="relative" ref={workspaceMenuRef}>
+            <button
+              type="button"
+              onClick={() => setShowWorkspaceMenu((v) => !v)}
+              className="snx-btn px-2.5 py-1.5 text-xs"
+              title="프로필 및 워크스페이스 파일 관리"
             >
-              <option value="">프로필 불러오기...</option>
-              {profiles.map((p) => (
-                <option key={p.fileName} value={p.fileName}>
-                  {p.name} ({p.sessionCount} ports)
-                </option>
-              ))}
-            </select>
-          )}
-          <button
-            onClick={() => void handleSaveProfile()}
-            className="p-1.5 rounded border border-slate-700 text-slate-300 hover:border-sky-500"
-            title="현재 멀티포트 작업상태 프로필로 저장"
-          >
-            <Save className="w-3.5 h-3.5" />
-          </button>
-          <button
-            onClick={() => void handleExportWorkspace()}
-            className="p-1.5 rounded border border-slate-700 text-slate-300 hover:border-sky-500"
-            title=".snx.json 내보내기"
-          >
-            <Download className="w-3.5 h-3.5" />
-          </button>
-          <label
-            className="p-1.5 rounded border border-slate-700 text-slate-300 hover:border-sky-500 cursor-pointer"
-            title=".snx.json 불러오기"
-          >
-            <Upload className="w-3.5 h-3.5" />
-            <input type="file" accept=".json" onChange={handleImportWorkspace} className="hidden" />
-          </label>
+              <FolderOpen className="w-3.5 h-3.5" />
+              <span className="hidden lg:inline">워크스페이스</span>
+              <ChevronDown className="w-3 h-3 opacity-60" />
+            </button>
+
+            {showWorkspaceMenu && (
+              <div
+                className="snx-popover absolute right-0 mt-1.5 w-64 rounded-xl p-1.5 z-50 text-xs"
+                style={{ '--popover-origin': 'top right' } as React.CSSProperties}
+              >
+                <div className="px-2.5 py-1.5 snx-eyebrow">작업 환경 프로필</div>
+                {profiles.length > 0 && (
+                  <div className="max-h-36 overflow-auto mb-1 space-y-0.5">
+                    {profiles.map((p) => (
+                      <button
+                        key={p.fileName}
+                        type="button"
+                        onClick={() => {
+                          setShowWorkspaceMenu(false);
+                          void api.loadProfile(p.fileName).then(applyWorkspaceSnapshot);
+                        }}
+                        className="w-full text-left px-2.5 py-1.5 rounded-md flex items-center justify-between snx-row-hover snx-press"
+                      >
+                        <span className="truncate font-medium">{p.name}</span>
+                        <span className="mono text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                          {p.sessionCount}ch
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+                <div
+                  className="pt-1 mt-1 space-y-0.5"
+                  style={{ borderTop: '1px solid var(--border-subtle)' }}
+                >
+                  <button
+                    type="button"
+                    onClick={() => void handleSaveProfile()}
+                    className="w-full text-left px-2.5 py-1.5 rounded-md flex items-center gap-2 snx-row-hover snx-press"
+                  >
+                    <Save className="w-3.5 h-3.5" style={{ color: 'var(--text-secondary)' }} />
+                    <span>현재 상태를 프로필로 저장...</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleExportWorkspace()}
+                    className="w-full text-left px-2.5 py-1.5 rounded-md flex items-center gap-2 snx-row-hover snx-press"
+                  >
+                    <Download className="w-3.5 h-3.5" style={{ color: 'var(--text-secondary)' }} />
+                    <span>.snx.json 파일 내보내기</span>
+                  </button>
+                  <label className="w-full text-left px-2.5 py-1.5 rounded-md flex items-center gap-2 snx-row-hover snx-press cursor-pointer">
+                    <Upload className="w-3.5 h-3.5" style={{ color: 'var(--text-secondary)' }} />
+                    <span>.snx.json 파일 불러오기...</span>
+                    <input
+                      type="file"
+                      accept=".json"
+                      onChange={handleImportWorkspace}
+                      className="hidden"
+                    />
+                  </label>
+                </div>
+              </div>
+            )}
+          </div>
 
           <button
+            type="button"
             onClick={() => setShowRemoteModal(true)}
-            className="flex items-center gap-1.5 px-2.5 py-1 rounded bg-sky-600/20 border border-sky-500/50 text-sky-300 hover:bg-sky-600/30 font-medium"
+            className="snx-btn px-2.5 py-1.5 text-xs"
           >
-            <Globe className="w-3.5 h-3.5" /> 원격 웹 / AI MCP
+            <Globe className="w-3.5 h-3.5" style={{ color: 'var(--accent-signal)' }} />
+            <span>원격 웹 / AI MCP</span>
           </button>
 
           <button
+            type="button"
             onClick={toggleTheme}
-            className="p-1.5 rounded border border-slate-700 text-slate-300 hover:border-sky-500"
-            title="다크 / 라이트 테마 전환"
+            className="snx-btn p-1.5"
+            title={darkTheme ? '라이트 모드로 전환' : '다크 모드로 전환'}
           >
             {darkTheme ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
           </button>
         </div>
       </header>
 
-      {/* Multi-COM Port Tabs Strip */}
-      <div className={`flex items-center gap-1.5 px-3 py-1.5 border-b overflow-x-auto text-xs ${topBarBg}`}>
-        <button
-          onClick={() => setUiPatch({ activeTab: 'UNIFIED', layoutMode: 'unified' })}
-          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md font-medium whitespace-nowrap transition ${
-            ui.activeTab === 'UNIFIED' && ui.layoutMode === 'unified'
-              ? 'bg-sky-600 text-white shadow'
-              : 'bg-slate-900/60 border border-slate-800 text-slate-300 hover:border-slate-600'
-          }`}
-        >
-          <Layers className="w-3.5 h-3.5" /> 통합 모니터링 ({sessions.length})
-        </button>
+      {/* Body: Left Channel Rail + Main Instrument Workspace */}
+      <div className="flex-1 min-h-0 flex overflow-hidden">
+        {/* Collapsible Channel Rail */}
+        {railOpen && (
+          <aside
+            className="w-[232px] shrink-0 flex flex-col min-h-0"
+            style={{
+              background: 'var(--bg-rail)',
+              borderRight: '1px solid var(--border-subtle)',
+            }}
+          >
+            <div className="p-2.5 space-y-2.5 flex-1 min-h-0 overflow-y-auto">
+              {/* Unified Master Entry */}
+              <button
+                type="button"
+                onClick={() => setUiPatch({ activeTab: 'UNIFIED', layoutMode: 'unified' })}
+                className="w-full text-left px-2.5 py-2 rounded-lg flex items-center justify-between snx-press"
+                style={{
+                  background:
+                    ui.layoutMode === 'unified' && ui.activeTab === 'UNIFIED'
+                      ? 'var(--bg-selected)'
+                      : 'transparent',
+                  border:
+                    ui.layoutMode === 'unified' && ui.activeTab === 'UNIFIED'
+                      ? '1px solid var(--border-strong)'
+                      : '1px solid transparent',
+                }}
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <Layers className="w-4 h-4 shrink-0" style={{ color: 'var(--accent-signal)' }} />
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold truncate">통합 모니터링</div>
+                    <div className="text-[10.5px] mono" style={{ color: 'var(--text-muted)' }}>
+                      {includedCount}/{sessions.length} channels active
+                    </div>
+                  </div>
+                </div>
+              </button>
 
-        {sessions.map((s) => {
-          const isActive = ui.activeTab === s.id && ui.layoutMode === 'single';
-          return (
-            <button
-              key={s.id}
-              onClick={() => setUiPatch({ activeTab: s.id, layoutMode: 'single' })}
-              className={`flex items-center gap-2 px-3 py-1.5 rounded-md font-medium whitespace-nowrap border transition ${
-                isActive
-                  ? 'bg-slate-800 border-sky-500 text-white shadow'
-                  : 'bg-slate-900/40 border-slate-800 text-slate-300 hover:border-slate-600'
+              {/* Channel List */}
+              <div className="space-y-1">
+                <div className="px-2 py-1 flex items-center justify-between">
+                  <span className="snx-eyebrow">Channels</span>
+                  <span className="mono text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                    {sessions.filter((s) => s.connected).length} open
+                  </span>
+                </div>
+
+                {sessions.map((s) => {
+                  const isFocused = ui.layoutMode === 'single' && ui.activeTab === s.id;
+                  const includedInUnified =
+                    ui.unifiedPortIds.length === 0 || ui.unifiedPortIds.includes(s.id);
+
+                  return (
+                    <div
+                      key={s.id}
+                      className="group relative flex items-center gap-2 px-2.5 py-2 rounded-lg cursor-pointer snx-press"
+                      style={{
+                        background: isFocused ? 'var(--bg-selected)' : 'transparent',
+                        border: isFocused
+                          ? '1px solid var(--border-strong)'
+                          : '1px solid transparent',
+                      }}
+                      onClick={() => setUiPatch({ activeTab: s.id, layoutMode: 'single' })}
+                    >
+                      {/* Crisp left channel color strip */}
+                      <span
+                        className="w-[3px] self-stretch rounded-full shrink-0"
+                        style={{
+                          backgroundColor: s.color,
+                          opacity: s.connected ? 1 : 0.35,
+                        }}
+                      />
+
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="text-xs font-medium truncate">{s.label}</span>
+                          {s.metrics.crcErrors > 0 && (
+                            <span className="mono text-[10px] px-1 rounded bg-rose-500/15 text-rose-400">
+                              {s.metrics.crcErrors}
+                            </span>
+                          )}
+                        </div>
+                        <div
+                          className="flex items-center justify-between text-[10.5px] mono mt-0.5"
+                          style={{ color: 'var(--text-muted)' }}
+                        >
+                          <span>{s.serialConfig.baudRate}</span>
+                          <span>
+                            {s.metrics.txPackets}/{s.metrics.rxPackets}
+                          </span>
+                        </div>
+                      </div>
+
+                      {/* Unified Visibility Toggle */}
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          toggleUnifiedPort(s.id);
+                        }}
+                        title={
+                          includedInUnified
+                            ? '통합 뷰에 포함됨 (클릭하여 제외)'
+                            : '통합 뷰에서 제외됨 (클릭하여 포함)'
+                        }
+                        className="p-1 rounded snx-press shrink-0"
+                        style={{
+                          color: includedInUnified ? 'var(--text-secondary)' : 'var(--text-muted)',
+                          opacity: includedInUnified ? 1 : 0.45,
+                        }}
+                      >
+                        {includedInUnified ? (
+                          <Eye className="w-3.5 h-3.5" />
+                        ) : (
+                          <EyeOff className="w-3.5 h-3.5" />
+                        )}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="p-2.5" style={{ borderTop: '1px solid var(--border-subtle)' }}>
+              <button
+                type="button"
+                onClick={() => setShowNewSession(true)}
+                className="snx-btn w-full py-1.5 text-xs"
+              >
+                <Plus className="w-3.5 h-3.5" /> 포트 추가
+              </button>
+            </div>
+          </aside>
+        )}
+
+        {/* Main Workspace */}
+        <main className="flex-1 min-w-0 min-h-0 flex flex-col p-3 gap-2.5 overflow-hidden">
+          {(ui.layoutMode === 'single' || ui.layoutMode === 'unified') && (
+            <>
+              {ui.layoutMode === 'single' && activeSession && (
+                <PortToolbar session={activeSession} />
+              )}
+
+              {/* Single Clean View Bar */}
+              <div className="flex flex-wrap items-center justify-between gap-2 shrink-0">
+                <SegmentedControl
+                  options={VIEW_TABS}
+                  value={ui.activeView}
+                  onChange={(v) => setUiPatch({ activeView: v })}
+                  size="sm"
+                />
+
+                <div
+                  className="hidden xl:flex items-center gap-2 text-[11px]"
+                  style={{ color: 'var(--text-muted)' }}
+                >
+                  {ui.layoutMode === 'unified' ? (
+                    <span>
+                      패킷 좌측 <span className="mono">📌</span> 핀을 누르면 모든 UART 채널 간 기준점(T0) 시간차를 계산합니다
+                    </span>
+                  ) : activeSession ? (
+                    <span className="mono">
+                      {activeSession.serialConfig.portPath} · {activeSession.mode.toUpperCase()}
+                    </span>
+                  ) : null}
+                </div>
+              </div>
+
+              <div className="flex-1 min-h-0">
+                {renderView(
+                  ui.layoutMode === 'unified' || !activeSession ? 'UNIFIED' : activeSession.id,
+                  ui.activeView
+                )}
+              </div>
+            </>
+          )}
+
+          {/* Split 2 or Split 4 Grid View */}
+          {(ui.layoutMode === 'split-2' || ui.layoutMode === 'split-4') && (
+            <div
+              className={`flex-1 min-h-0 grid gap-2.5 ${
+                ui.layoutMode === 'split-2'
+                  ? 'grid-cols-1 lg:grid-cols-2 grid-rows-1'
+                  : 'grid-cols-1 lg:grid-cols-2 grid-rows-2'
               }`}
             >
-              <span
-                className={`w-2 h-2 rounded-full ${s.connected ? 'animate-pulse' : 'opacity-40'}`}
-                style={{ backgroundColor: s.color }}
-              />
-              <span>{s.label}</span>
-              <span className="mono text-[10px] text-slate-400">
-                {s.serialConfig.baudRate}
-              </span>
-              {s.metrics.crcErrors > 0 && (
-                <span className="px-1 rounded bg-rose-500/20 text-rose-400 text-[10px]">
-                  {s.metrics.crcErrors}
-                </span>
-              )}
-            </button>
-          );
-        })}
-
-        <button
-          onClick={() => setShowNewSession(true)}
-          className="flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-dashed border-slate-700 text-slate-400 hover:text-sky-400 hover:border-sky-500 whitespace-nowrap"
-        >
-          <Plus className="w-3.5 h-3.5" /> 포트 추가
-        </button>
+              {Array.from({ length: ui.layoutMode === 'split-2' ? 2 : 4 }).map((_, idx) => {
+                const pane = ui.splitPanes[idx] ?? {
+                  paneId: `pane-${idx + 1}`,
+                  sessionId: sessions[idx]?.id || 'UNIFIED',
+                  view: idx === 0 ? 'watch' : 'packets',
+                };
+                return (
+                  <div
+                    key={pane.paneId}
+                    className="snx-panel flex flex-col min-h-0 rounded-xl p-2.5 gap-2"
+                  >
+                    <div
+                      className="flex items-center justify-between gap-2 pb-1.5 text-xs shrink-0"
+                      style={{ borderBottom: '1px solid var(--border-subtle)' }}
+                    >
+                      <div className="flex items-center gap-1.5">
+                        <span className="snx-eyebrow px-1">Pane {idx + 1}</span>
+                        <select
+                          value={pane.sessionId}
+                          onChange={(e) => updateSplitPane(idx, { sessionId: e.target.value })}
+                          className="snx-input px-2 py-1 rounded-md text-xs"
+                        >
+                          <option value="UNIFIED">통합 뷰 (All Ports)</option>
+                          {sessions.map((s) => (
+                            <option key={s.id} value={s.id}>
+                              {s.label}
+                            </option>
+                          ))}
+                        </select>
+                        <select
+                          value={pane.view}
+                          onChange={(e) => updateSplitPane(idx, { view: e.target.value as ViewTabId })}
+                          className="snx-input px-2 py-1 rounded-md text-xs"
+                        >
+                          {VIEW_TABS.map((vt) => (
+                            <option key={vt.id} value={vt.id}>
+                              {vt.label}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+                    <div className="flex-1 min-h-0">{renderView(pane.sessionId, pane.view)}</div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </main>
       </div>
 
-      {/* Trigger Alerts Banner */}
+      {/* Sonner-Style Floating Toast Alerts (no layout shift) */}
       {alerts.length > 0 && (
-        <div className="px-3 pt-2 flex flex-wrap gap-1.5">
+        <div className="fixed bottom-3 right-3 z-40 flex flex-col gap-1.5 max-w-sm pointer-events-none">
           {alerts.slice(0, 3).map((a) => (
             <div
               key={a.id}
-              className="flex items-center gap-2 px-2.5 py-1 rounded-md bg-amber-500/15 border border-amber-500/50 text-amber-200 text-xs"
+              className="snx-toast pointer-events-auto flex items-start justify-between gap-3 px-3 py-2 rounded-xl text-xs"
             >
-              <span className="font-semibold">[{a.portLabel}]</span>
-              <span>{a.message}</span>
-              <button onClick={() => dismissAlert(a.id)} className="hover:text-white">
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5 font-semibold">
+                  <span className="w-1.5 h-1.5 rounded-full bg-amber-400 shrink-0" />
+                  <span className="truncate">{a.portLabel}</span>
+                </div>
+                <div
+                  className="text-[11px] mt-0.5 break-words"
+                  style={{ color: 'var(--text-secondary)' }}
+                >
+                  {a.message}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => dismissAlert(a.id)}
+                className="p-0.5 rounded snx-press shrink-0"
+                style={{ color: 'var(--text-muted)' }}
+              >
                 <X className="w-3.5 h-3.5" />
               </button>
             </div>
           ))}
         </div>
       )}
-
-      {/* Main Workspace Area */}
-      <main className="flex-1 min-h-0 flex flex-col p-2.5 gap-2">
-        {(ui.layoutMode === 'single' || ui.layoutMode === 'unified') && (
-          <>
-            {/* Per-Port Toolbar OR Unified Port Filter Strip */}
-            {ui.layoutMode === 'single' && activeSession ? (
-              <PortToolbar session={activeSession} />
-            ) : (
-              <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 rounded-lg border border-slate-800 bg-slate-900/70 text-xs">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-slate-400 font-medium">통합 포함 포트:</span>
-                  {sessions.map((s) => {
-                    const included =
-                      ui.unifiedPortIds.length === 0 || ui.unifiedPortIds.includes(s.id);
-                    return (
-                      <button
-                        key={s.id}
-                        onClick={() => toggleUnifiedPort(s.id)}
-                        className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full border transition ${
-                          included
-                            ? 'text-white'
-                            : 'opacity-45 border-slate-700 text-slate-500'
-                        }`}
-                        style={
-                          included
-                            ? {
-                                borderColor: `${s.color}88`,
-                                backgroundColor: `${s.color}20`,
-                              }
-                            : undefined
-                        }
-                      >
-                        <span
-                          className="w-2 h-2 rounded-full"
-                          style={{ backgroundColor: s.color }}
-                        />
-                        {s.label} ({s.connected ? 'ON' : 'OFF'})
-                      </button>
-                    );
-                  })}
-                </div>
-                <span className="text-[11px] text-slate-400">
-                  팁: 패킷 좌측 📌 핀을 누르면 모든 UART 채널 간 기준점(T0) 시간차를 계산합니다
-                </span>
-              </div>
-            )}
-
-            {/* 5-View Switcher */}
-            <div className="flex flex-wrap items-center gap-1.5">
-              {VIEW_TABS.map((vt) => (
-                <button
-                  key={vt.id}
-                  onClick={() => setUiPatch({ activeView: vt.id })}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border transition ${
-                    ui.activeView === vt.id
-                      ? 'bg-sky-600 border-sky-500 text-white shadow'
-                      : darkTheme
-                        ? 'bg-slate-900/80 border-slate-800 text-slate-300 hover:border-slate-700'
-                        : 'bg-white border-slate-200 text-slate-700 hover:border-slate-300'
-                  }`}
-                >
-                  {vt.icon}
-                  {vt.label}
-                </button>
-              ))}
-            </div>
-
-            {/* Active View Body */}
-            <div className="flex-1 min-h-0">
-              {renderView(
-                ui.layoutMode === 'unified' || !activeSession ? 'UNIFIED' : activeSession.id,
-                ui.activeView
-              )}
-            </div>
-          </>
-        )}
-
-        {/* Split 2 or Split 4 Grid View */}
-        {(ui.layoutMode === 'split-2' || ui.layoutMode === 'split-4') && (
-          <div
-            className={`flex-1 min-h-0 grid gap-2 ${
-              ui.layoutMode === 'split-2'
-                ? 'grid-cols-1 lg:grid-cols-2 grid-rows-1'
-                : 'grid-cols-1 lg:grid-cols-2 grid-rows-2'
-            }`}
-          >
-            {Array.from({ length: ui.layoutMode === 'split-2' ? 2 : 4 }).map((_, idx) => {
-              const pane = ui.splitPanes[idx] ?? {
-                paneId: `pane-${idx + 1}`,
-                sessionId: sessions[idx]?.id || 'UNIFIED',
-                view: idx === 0 ? 'watch' : 'packets',
-              };
-              return (
-                <div
-                  key={pane.paneId}
-                  className={`flex flex-col min-h-0 rounded-xl border p-2 gap-2 ${
-                    darkTheme ? 'bg-slate-900/40 border-slate-800' : 'bg-white border-slate-200'
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-2 text-xs">
-                    <div className="flex items-center gap-1.5">
-                      <span className="px-1.5 py-0.5 rounded bg-slate-800 text-slate-300 mono text-[10px]">
-                        PANE {idx + 1}
-                      </span>
-                      <select
-                        value={pane.sessionId}
-                        onChange={(e) => updateSplitPane(idx, { sessionId: e.target.value })}
-                        className="px-2 py-1 rounded border border-slate-700 bg-slate-950 text-slate-200"
-                      >
-                        <option value="UNIFIED">🌐 통합 뷰 (All Ports)</option>
-                        {sessions.map((s) => (
-                          <option key={s.id} value={s.id}>
-                            {s.label}
-                          </option>
-                        ))}
-                      </select>
-                      <select
-                        value={pane.view}
-                        onChange={(e) => updateSplitPane(idx, { view: e.target.value as ViewTabId })}
-                        className="px-2 py-1 rounded border border-slate-700 bg-slate-950 text-slate-200"
-                      >
-                        {VIEW_TABS.map((vt) => (
-                          <option key={vt.id} value={vt.id}>
-                            {vt.label}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  </div>
-                  <div className="flex-1 min-h-0">{renderView(pane.sessionId, pane.view)}</div>
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </main>
 
       {showRemoteModal && <RemoteConnectModal onClose={() => setShowRemoteModal(false)} />}
       {showNewSession && <NewSessionModal onClose={() => setShowNewSession(false)} />}

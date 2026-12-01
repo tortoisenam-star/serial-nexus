@@ -1,5 +1,6 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   Bookmark,
   Pause,
   Pin,
@@ -7,26 +8,25 @@ import {
   Play,
   Search,
   Trash2,
-  AlertTriangle,
 } from 'lucide-react';
 import type { ByteSpan, ByteSpanColorRole, PacketRecord } from '@serial-nexus/shared';
 import { api } from '../../api/client';
 import { useNexusStore } from '../../store/useNexusStore';
 
 interface PacketInspectorViewProps {
-  sessionId: string; // 'UNIFIED' or specific sessionId
-  externalPackets?: PacketRecord[]; // Optional for Recording Replay
+  sessionId: string;
+  externalPackets?: PacketRecord[];
 }
 
-const SPAN_COLORS: Record<ByteSpanColorRole, string> = {
-  header: 'bg-cyan-500/25 text-cyan-200 border-cyan-500/50',
-  address: 'bg-violet-500/25 text-violet-200 border-violet-500/50',
-  command: 'bg-amber-500/25 text-amber-200 border-amber-500/50',
-  length: 'bg-teal-500/25 text-teal-200 border-teal-500/50',
-  payload: 'bg-sky-500/25 text-sky-200 border-sky-500/50',
-  checksum: 'bg-emerald-500/25 text-emerald-200 border-emerald-500/50',
-  trailer: 'bg-slate-500/25 text-slate-300 border-slate-500/50',
-  error: 'bg-rose-500/30 text-rose-200 border-rose-500/60',
+const SPAN_ACCENT: Record<ByteSpanColorRole, { border: string; bg: string; text: string }> = {
+  header: { border: '#06b6d4', bg: 'rgba(6, 182, 212, 0.12)', text: '#22d3ee' },
+  address: { border: '#8b5cf6', bg: 'rgba(139, 92, 246, 0.12)', text: '#a78bfa' },
+  command: { border: '#f59e0b', bg: 'rgba(245, 158, 11, 0.12)', text: '#fbbf24' },
+  length: { border: '#14b8a6', bg: 'rgba(20, 184, 166, 0.12)', text: '#2dd4bf' },
+  payload: { border: '#3b82f6', bg: 'rgba(59, 130, 246, 0.12)', text: '#60a5fa' },
+  checksum: { border: '#10b981', bg: 'rgba(16, 185, 129, 0.12)', text: '#34d399' },
+  trailer: { border: '#71717a', bg: 'rgba(113, 113, 122, 0.12)', text: '#a1a1aa' },
+  error: { border: '#f43f5e', bg: 'rgba(244, 63, 94, 0.15)', text: '#fb7185' },
 };
 
 export const PacketInspectorView: React.FC<PacketInspectorViewProps> = ({
@@ -36,7 +36,6 @@ export const PacketInspectorView: React.FC<PacketInspectorViewProps> = ({
   const allPackets = useNexusStore((s) => s.packets);
   const sessions = useNexusStore((s) => s.sessions);
   const ui = useNexusStore((s) => s.ui);
-  const darkTheme = useNexusStore((s) => s.darkTheme);
   const anchorPacketId = useNexusStore((s) => s.anchorPacketId);
   const anchorTimestampMs = useNexusStore((s) => s.anchorTimestampMs);
   const selectedPacketId = useNexusStore((s) => s.selectedPacketId);
@@ -51,6 +50,10 @@ export const PacketInspectorView: React.FC<PacketInspectorViewProps> = ({
   const [onlyBookmarked, setOnlyBookmarked] = useState(false);
   const [hoveredSpanKey, setHoveredSpanKey] = useState<string | null>(null);
   const [hoveredByteIdx, setHoveredByteIdx] = useState<number | null>(null);
+
+  // Direct-manipulation 1:1 draggable inspector pane width
+  const [inspectorWidth, setInspectorWidth] = useState(348);
+  const dragRef = useRef<{ startX: number; startW: number } | null>(null);
 
   const sourceList = externalPackets ?? allPackets;
 
@@ -100,6 +103,17 @@ export const PacketInspectorView: React.FC<PacketInspectorViewProps> = ({
     return selectedPacket.rawHex.split(/\s+/).filter(Boolean);
   }, [selectedPacket]);
 
+  const byteRows = useMemo(() => {
+    const rows: Array<{ offset: number; bytes: Array<{ hex: string; idx: number }> }> = [];
+    for (let i = 0; i < hexBytes.length; i += 8) {
+      rows.push({
+        offset: i,
+        bytes: hexBytes.slice(i, i + 8).map((hex, j) => ({ hex, idx: i + j })),
+      });
+    }
+    return rows;
+  }, [hexBytes]);
+
   const findSpanForByte = (byteIdx: number): ByteSpan | undefined => {
     return selectedPacket?.spans.find(
       (sp) => byteIdx >= sp.startByte && byteIdx < sp.endByte
@@ -116,54 +130,69 @@ export const PacketInspectorView: React.FC<PacketInspectorViewProps> = ({
     }
   };
 
-  const surface = darkTheme ? 'bg-slate-900/80 border-slate-800' : 'bg-white border-slate-200';
-
   return (
     <div className="flex flex-col h-full min-h-0 gap-2">
-      {/* Filter Toolbar */}
-      <div className={`flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg border ${surface}`}>
-        <div className="flex flex-wrap items-center gap-2">
+      {/* Compact Filter Toolbar */}
+      <div className="snx-panel rounded-xl px-3 py-1.5 flex flex-wrap items-center justify-between gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-1.5">
           <div className="relative">
-            <Search className="w-3.5 h-3.5 absolute left-2.5 top-2 text-slate-400" />
+            <Search
+              className="w-3.5 h-3.5 absolute left-2.5 top-2"
+              style={{ color: 'var(--text-muted)' }}
+            />
             <input
               type="text"
               value={searchText}
               onChange={(e) => setSearchText(e.target.value)}
               placeholder="Hex / ASCII / 요약 검색..."
-              className={`pl-8 pr-3 py-1 text-xs rounded border outline-none ${
-                darkTheme
-                  ? 'bg-slate-950 border-slate-700 text-slate-200 focus:border-sky-500'
-                  : 'bg-slate-50 border-slate-300 text-slate-900'
-              }`}
+              className="snx-input pl-8 pr-3 py-1 text-xs rounded-lg w-52"
             />
           </div>
 
           <button
+            type="button"
             onClick={() => setOnlyErrors((v) => !v)}
-            className={`flex items-center gap-1 px-2.5 py-1 rounded text-xs border transition ${
+            className="snx-btn px-2.5 py-1 text-xs"
+            style={
               onlyErrors
-                ? 'bg-rose-500/20 border-rose-500/60 text-rose-300'
-                : 'border-slate-700 text-slate-400 hover:text-slate-200'
-            }`}
+                ? {
+                    background: 'rgba(244, 63, 94, 0.14)',
+                    borderColor: 'rgba(244, 63, 94, 0.45)',
+                    color: '#fb7185',
+                  }
+                : undefined
+            }
           >
             <AlertTriangle className="w-3.5 h-3.5" /> 오류만
           </button>
 
           <button
+            type="button"
             onClick={() => setOnlyBookmarked((v) => !v)}
-            className={`flex items-center gap-1 px-2.5 py-1 rounded text-xs border transition ${
+            className="snx-btn px-2.5 py-1 text-xs"
+            style={
               onlyBookmarked
-                ? 'bg-amber-500/20 border-amber-500/60 text-amber-300'
-                : 'border-slate-700 text-slate-400 hover:text-slate-200'
-            }`}
+                ? {
+                    background: 'rgba(245, 158, 11, 0.14)',
+                    borderColor: 'rgba(245, 158, 11, 0.45)',
+                    color: '#fbbf24',
+                  }
+                : undefined
+            }
           >
             <Bookmark className="w-3.5 h-3.5" /> 북마크만
           </button>
 
           {anchorTimestampMs !== null && (
             <button
+              type="button"
               onClick={() => setAnchorPacket(null)}
-              className="flex items-center gap-1 px-2.5 py-1 rounded text-xs bg-cyan-500/20 border border-cyan-500/50 text-cyan-300"
+              className="snx-btn px-2.5 py-1 text-xs"
+              style={{
+                background: 'rgba(59, 130, 246, 0.14)',
+                borderColor: 'rgba(59, 130, 246, 0.45)',
+                color: 'var(--accent-signal)',
+              }}
               title="고정된 T0 기준점 해제"
             >
               <PinOff className="w-3.5 h-3.5" /> T0 기준 해제
@@ -172,16 +201,24 @@ export const PacketInspectorView: React.FC<PacketInspectorViewProps> = ({
         </div>
 
         <div className="flex items-center gap-2 text-xs">
-          <span className="text-slate-400">{filteredPackets.length} 패킷</span>
+          <span className="mono text-[11px]" style={{ color: 'var(--text-muted)' }}>
+            {filteredPackets.length} pkts
+          </span>
           {!externalPackets && (
             <>
               <button
+                type="button"
                 onClick={togglePausedStream}
-                className={`flex items-center gap-1 px-2.5 py-1 rounded border transition ${
+                className="snx-btn px-2.5 py-1 text-xs"
+                style={
                   pausedStream
-                    ? 'bg-amber-500/20 border-amber-500/60 text-amber-300'
-                    : 'border-slate-700 text-slate-300 hover:border-sky-500'
-                }`}
+                    ? {
+                        background: 'rgba(245, 158, 11, 0.16)',
+                        borderColor: 'rgba(245, 158, 11, 0.45)',
+                        color: '#fbbf24',
+                      }
+                    : undefined
+                }
               >
                 {pausedStream ? (
                   <>
@@ -194,9 +231,10 @@ export const PacketInspectorView: React.FC<PacketInspectorViewProps> = ({
                 )}
               </button>
               <button
-                onClick={handleClear}
-                className="flex items-center gap-1 px-2 py-1 rounded border border-slate-700 text-slate-400 hover:text-rose-400 transition"
-                title="로그 지우기"
+                type="button"
+                onClick={() => void handleClear()}
+                className="snx-btn p-1.5 hover:!text-rose-400"
+                title="로그 비우기"
               >
                 <Trash2 className="w-3.5 h-3.5" />
               </button>
@@ -205,31 +243,33 @@ export const PacketInspectorView: React.FC<PacketInspectorViewProps> = ({
         </div>
       </div>
 
-      {/* Packet List + Dissector Split */}
-      <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-2">
-        {/* Packet Table (8 cols) */}
-        <div className={`lg:col-span-8 min-h-0 overflow-auto rounded-lg border ${surface}`}>
+      {/* Resizable Packet Stream + Logic-Analyzer Dissector */}
+      <div className="flex-1 min-h-0 flex flex-col lg:flex-row gap-0">
+        {/* Packet Table */}
+        <div className="snx-panel flex-1 min-w-0 min-h-0 overflow-auto rounded-xl">
           <table className="w-full text-left border-collapse text-xs">
             <thead
-              className={`sticky top-0 z-10 text-[11px] uppercase ${
-                darkTheme ? 'bg-slate-950 text-slate-400' : 'bg-slate-100 text-slate-600'
-              }`}
+              className="sticky top-0 z-10 snx-eyebrow"
+              style={{
+                background: 'var(--bg-subtle)',
+                borderBottom: '1px solid var(--border-subtle)',
+              }}
             >
               <tr>
-                <th className="py-1.5 px-2 w-7">T0</th>
-                <th className="py-1.5 px-2">시각 / Δt</th>
-                {anchorTimestampMs !== null && <th className="py-1.5 px-2">T0 Δt</th>}
-                {sessionId === 'UNIFIED' && <th className="py-1.5 px-2">포트</th>}
-                <th className="py-1.5 px-2">구분</th>
-                <th className="py-1.5 px-2">요약 (Decoded Summary)</th>
-                <th className="py-1.5 px-2">Hex</th>
-                <th className="py-1.5 px-2 text-center">CRC</th>
+                <th className="py-2 px-2 w-7 text-center">T0</th>
+                <th className="py-2 px-2">시각 / Δt</th>
+                {anchorTimestampMs !== null && <th className="py-2 px-2">T0 Δt</th>}
+                {sessionId === 'UNIFIED' && <th className="py-2 px-2">채널</th>}
+                <th className="py-2 px-2">역할</th>
+                <th className="py-2 px-2">요약 (Decoded)</th>
+                <th className="py-2 px-2">Hex</th>
+                <th className="py-2 px-2 text-center">CRC</th>
               </tr>
             </thead>
             <tbody>
               {filteredPackets.length === 0 && (
                 <tr>
-                  <td colSpan={8} className="py-12 text-center text-slate-500">
+                  <td colSpan={8} className="py-14 text-center" style={{ color: 'var(--text-muted)' }}>
                     표시할 패킷이 없습니다.
                   </td>
                 </tr>
@@ -246,82 +286,92 @@ export const PacketInspectorView: React.FC<PacketInspectorViewProps> = ({
                   <tr
                     key={p.id}
                     onClick={() => setSelectedPacketId(p.id)}
-                    className={`border-b cursor-pointer transition ${
-                      darkTheme ? 'border-slate-800/70' : 'border-slate-200'
-                    } ${
-                      isSelected
-                        ? 'bg-sky-500/20'
+                    className="cursor-pointer snx-row-hover"
+                    style={{
+                      borderBottom: '1px solid var(--border-subtle)',
+                      background: isSelected
+                        ? 'var(--bg-selected)'
                         : p.bookmarked
-                          ? 'bg-amber-500/10 hover:bg-amber-500/20'
-                          : darkTheme
-                            ? 'hover:bg-slate-800/40'
-                            : 'hover:bg-slate-50'
-                    }`}
+                          ? 'rgba(245, 158, 11, 0.06)'
+                          : 'transparent',
+                      boxShadow: isSelected
+                        ? 'inset 2.5px 0 0 var(--accent-signal)'
+                        : undefined,
+                    }}
                   >
-                    <td className="py-1 px-2">
+                    <td className="py-1.5 px-2 text-center">
                       <button
+                        type="button"
                         onClick={(e) => {
                           e.stopPropagation();
                           setAnchorPacket(isAnchor ? null : p);
                         }}
-                        className={`p-0.5 rounded ${
-                          isAnchor
-                            ? 'text-cyan-400 bg-cyan-500/20'
-                            : 'text-slate-600 hover:text-cyan-400'
-                        }`}
+                        className="p-0.5 rounded snx-press"
+                        style={{
+                          color: isAnchor ? 'var(--accent-signal)' : 'var(--text-muted)',
+                          opacity: isAnchor ? 1 : 0.45,
+                        }}
                         title="이 패킷을 기준 시간 T0로 고정"
                       >
                         <Pin className="w-3 h-3" />
                       </button>
                     </td>
-                    <td className="py-1 px-2 mono whitespace-nowrap text-[11px]">
+                    <td className="py-1.5 px-2 mono whitespace-nowrap text-[11px]">
                       <div>{formatTimeMs(p.timestampMs)}</div>
-                      <div className="text-[10px] text-slate-500">
+                      <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
                         +{sessionId === 'UNIFIED' ? crossPortDelta : p.deltaMs}ms
                       </div>
                     </td>
                     {anchorTimestampMs !== null && (
-                      <td className="py-1 px-2 mono whitespace-nowrap text-[11px] font-semibold text-cyan-400">
-                        {isAnchor
-                          ? 'T0'
-                          : `${anchorDelta! >= 0 ? '+' : ''}${anchorDelta}ms`}
+                      <td
+                        className="py-1.5 px-2 mono whitespace-nowrap text-[11px] font-semibold"
+                        style={{ color: 'var(--accent-signal)' }}
+                      >
+                        {isAnchor ? 'T0' : `${anchorDelta! >= 0 ? '+' : ''}${anchorDelta}ms`}
                       </td>
                     )}
                     {sessionId === 'UNIFIED' && (
-                      <td className="py-1 px-2 whitespace-nowrap">
+                      <td className="py-1.5 px-2 whitespace-nowrap">
                         <span
-                          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium border"
+                          className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-[10.5px] font-medium"
                           style={{
-                            borderColor: `${p.portColor}55`,
-                            backgroundColor: `${p.portColor}15`,
-                            color: p.portColor,
+                            background: 'var(--bg-subtle)',
+                            border: '1px solid var(--border-subtle)',
+                            color: 'var(--text-primary)',
                           }}
                         >
+                          <span
+                            className="w-1.5 h-1.5 rounded-full shrink-0"
+                            style={{ backgroundColor: p.portColor }}
+                          />
                           {p.portLabel}
                         </span>
                       </td>
                     )}
-                    <td className="py-1 px-2 whitespace-nowrap">
+                    <td className="py-1.5 px-2 whitespace-nowrap">
                       <RoleBadge pkt={p} />
                     </td>
-                    <td className="py-1 px-2 max-w-[300px] truncate font-medium">
+                    <td className="py-1.5 px-2 max-w-[220px] truncate font-medium">
                       {p.bookmarked && (
                         <Bookmark className="w-3 h-3 inline mr-1 text-amber-400 fill-amber-400" />
                       )}
                       {p.summary}
                     </td>
-                    <td className="py-1 px-2 mono text-[11px] text-slate-400 max-w-[200px] truncate">
+                    <td
+                      className="py-1.5 px-2 mono text-[11px] max-w-[130px] truncate"
+                      style={{ color: 'var(--text-secondary)' }}
+                    >
                       {p.rawHex}
                     </td>
-                    <td className="py-1 px-2 text-center">
+                    <td className="py-1.5 px-2 text-center">
                       {p.checksumValid === undefined ? (
-                        <span className="text-slate-500">-</span>
+                        <span style={{ color: 'var(--text-muted)' }}>·</span>
                       ) : p.checksumValid ? (
-                        <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-400 text-[10px] font-semibold">
+                        <span className="mono text-[10.5px] font-semibold text-emerald-500">
                           OK
                         </span>
                       ) : (
-                        <span className="px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-400 text-[10px] font-semibold">
+                        <span className="mono text-[10.5px] font-semibold text-rose-500">
                           ERR
                         </span>
                       )}
@@ -333,110 +383,191 @@ export const PacketInspectorView: React.FC<PacketInspectorViewProps> = ({
           </table>
         </div>
 
-        {/* Bidirectional ByteSpan Inspector (4 cols) */}
-        <div className={`lg:col-span-4 min-h-0 flex flex-col rounded-lg border p-3 overflow-auto ${surface}`}>
+        {/* 1:1 Pointer-Captured Draggable Resizer */}
+        <div
+          role="separator"
+          aria-orientation="vertical"
+          title="드래그하여 패킷 해독 패널 너비 조절"
+          onPointerDown={(e) => {
+            e.currentTarget.setPointerCapture(e.pointerId);
+            dragRef.current = { startX: e.clientX, startW: inspectorWidth };
+          }}
+          onPointerMove={(e) => {
+            if (!dragRef.current) return;
+            const delta = dragRef.current.startX - e.clientX;
+            const next = Math.max(270, Math.min(560, dragRef.current.startW + delta));
+            setInspectorWidth(next);
+          }}
+          onPointerUp={() => {
+            dragRef.current = null;
+          }}
+          className="hidden lg:flex w-2.5 shrink-0 cursor-col-resize items-center justify-center group"
+        >
+          <div
+            className="w-[2px] h-10 rounded-full transition-colors group-hover:bg-zinc-400/70"
+            style={{ background: 'var(--border-strong)' }}
+          />
+        </div>
+
+        {/* Logic-Analyzer ByteSpan Inspector */}
+        <div
+          className="snx-panel shrink-0 min-h-0 flex flex-col rounded-xl p-3.5 overflow-auto mt-2 lg:mt-0"
+          style={{ width: undefined, maxWidth: '100%', flexBasis: `${inspectorWidth}px` }}
+        >
           {!selectedPacket ? (
-            <div className="m-auto text-xs text-slate-500">
-              패킷을 선택하면 바이트 구간과 파싱 필드가 양방향 하이라이트됩니다.
+            <div className="m-auto text-xs" style={{ color: 'var(--text-muted)' }}>
+              패킷을 선택하면 바이트 구조와 필드가 표시됩니다.
             </div>
           ) : (
-            <div className="flex flex-col gap-3">
+            <div className="flex flex-col gap-3.5">
               <div>
-                <div className="flex items-center justify-between text-xs mb-1">
-                  <span className="font-semibold text-sky-400">
+                <div className="flex items-center justify-between text-xs mb-1.5">
+                  <span className="font-semibold flex items-center gap-1.5">
+                    <span
+                      className="w-2 h-2 rounded-full"
+                      style={{ backgroundColor: selectedPacket.portColor }}
+                    />
                     #{selectedPacket.seq} · {selectedPacket.protocolName}
                   </span>
-                  <span className="mono text-[11px] text-slate-400">
-                    {selectedPacket.byteLength} bytes
+                  <span className="mono text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                    {selectedPacket.byteLength} B
                     {selectedPacket.turnaroundMs !== undefined &&
                       ` · RTT ${selectedPacket.turnaroundMs}ms`}
                   </span>
                 </div>
-                <div className="text-xs text-slate-300 bg-slate-950/50 border border-slate-800 rounded p-2">
+                <div
+                  className="text-xs rounded-lg p-2.5"
+                  style={{
+                    background: 'var(--bg-subtle)',
+                    border: '1px solid var(--border-subtle)',
+                  }}
+                >
                   {selectedPacket.summary}
                 </div>
                 {selectedPacket.errorReason && (
-                  <div className="mt-1.5 text-xs text-rose-300 bg-rose-500/15 border border-rose-500/40 rounded p-2">
+                  <div className="mt-1.5 text-xs text-rose-400 bg-rose-500/10 border border-rose-500/30 rounded-lg p-2">
                     {selectedPacket.errorReason}
                   </div>
                 )}
               </div>
 
-              {/* Interactive Byte Grid */}
+              {/* Offset-Ruled Hex Dump Grid */}
               <div>
-                <div className="text-[11px] uppercase tracking-wider text-slate-400 mb-1.5">
-                  Hex Bytes (바이트에 마우스를 올리면 필드가 강조됩니다)
-                </div>
-                <div className="flex flex-wrap gap-1">
-                  {hexBytes.map((hexByte, idx) => {
-                    const span = findSpanForByte(idx);
-                    const isHighlighted =
-                      (hoveredSpanKey && span?.fieldKey === hoveredSpanKey) ||
-                      hoveredByteIdx === idx;
-                    const colorCls = span
-                      ? SPAN_COLORS[span.colorRole]
-                      : 'bg-slate-800 text-slate-300 border-slate-700';
-
-                    return (
+                <div className="snx-eyebrow mb-1.5">Hex Dump (Byte ↔ Field Sync)</div>
+                <div
+                  className="rounded-lg p-2.5 space-y-1.5"
+                  style={{
+                    background: 'var(--bg-subtle)',
+                    border: '1px solid var(--border-subtle)',
+                  }}
+                >
+                  {byteRows.map((row) => (
+                    <div key={row.offset} className="flex items-center gap-2">
                       <span
-                        key={idx}
-                        onMouseEnter={() => {
-                          setHoveredByteIdx(idx);
-                          if (span) setHoveredSpanKey(span.fieldKey);
-                        }}
-                        onMouseLeave={() => {
-                          setHoveredByteIdx(null);
-                          setHoveredSpanKey(null);
-                        }}
-                        title={span ? `${span.label}: ${span.displayValue}` : `Byte [${idx}]`}
-                        className={`mono text-xs px-1.5 py-0.5 rounded border cursor-default transition ${colorCls} ${
-                          isHighlighted ? 'ring-2 ring-white scale-110 z-10' : ''
-                        }`}
+                        className="mono text-[10px] w-6 shrink-0"
+                        style={{ color: 'var(--text-muted)' }}
                       >
-                        {hexByte}
+                        {row.offset.toString(16).toUpperCase().padStart(2, '0')}
                       </span>
-                    );
-                  })}
-                </div>
-                <div className="mt-2 mono text-[11px] text-slate-400 break-all bg-slate-950/50 rounded p-1.5 border border-slate-800">
-                  ASCII: {selectedPacket.rawAscii}
+                      <div className="flex flex-wrap gap-1">
+                        {row.bytes.map(({ hex, idx }) => {
+                          const span = findSpanForByte(idx);
+                          const accent = span ? SPAN_ACCENT[span.colorRole] : null;
+                          const isHighlighted =
+                            (hoveredSpanKey && span?.fieldKey === hoveredSpanKey) ||
+                            hoveredByteIdx === idx;
+
+                          return (
+                            <span
+                              key={idx}
+                              onMouseEnter={() => {
+                                setHoveredByteIdx(idx);
+                                if (span) setHoveredSpanKey(span.fieldKey);
+                              }}
+                              onMouseLeave={() => {
+                                setHoveredByteIdx(null);
+                                setHoveredSpanKey(null);
+                              }}
+                              title={
+                                span
+                                  ? `[${idx}] ${span.label}: ${span.displayValue}`
+                                  : `Byte [${idx}]`
+                              }
+                              className="mono text-[11.5px] px-1.5 py-0.5 rounded cursor-default"
+                              style={{
+                                background: isHighlighted
+                                  ? accent?.bg || 'var(--bg-selected)'
+                                  : accent
+                                    ? 'rgba(128,128,140,0.08)'
+                                    : 'transparent',
+                                borderBottom: `2px solid ${accent ? accent.border : 'transparent'}`,
+                                color: isHighlighted
+                                  ? accent?.text || 'var(--text-primary)'
+                                  : 'var(--text-primary)',
+                                transition:
+                                  'background-color 110ms ease, color 110ms ease',
+                              }}
+                            >
+                              {hex}
+                            </span>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ))}
+                  <div
+                    className="pt-1.5 mt-1.5 mono text-[11px] break-all"
+                    style={{
+                      borderTop: '1px solid var(--border-subtle)',
+                      color: 'var(--text-secondary)',
+                    }}
+                  >
+                    ASCII: {selectedPacket.rawAscii}
+                  </div>
                 </div>
               </div>
 
-              {/* Decoded Spans & Fields */}
+              {/* Decoded Spans */}
               <div>
-                <div className="text-[11px] uppercase tracking-wider text-slate-400 mb-1.5">
-                  Decoded Spans & Fields
-                </div>
+                <div className="snx-eyebrow mb-1.5">Decoded Spans & Fields</div>
                 <div className="flex flex-col gap-1">
                   {selectedPacket.spans.map((sp, i) => {
+                    const accent = SPAN_ACCENT[sp.colorRole];
                     const active =
                       hoveredSpanKey === sp.fieldKey ||
                       (hoveredByteIdx !== null &&
                         hoveredByteIdx >= sp.startByte &&
                         hoveredByteIdx < sp.endByte);
+
                     return (
                       <div
                         key={`${sp.fieldKey}_${i}`}
                         onMouseEnter={() => setHoveredSpanKey(sp.fieldKey)}
                         onMouseLeave={() => setHoveredSpanKey(null)}
-                        className={`flex items-center justify-between gap-2 px-2 py-1.5 rounded border text-xs transition ${
-                          active
-                            ? 'bg-sky-500/20 border-sky-400'
-                            : 'bg-slate-950/40 border-slate-800 hover:border-slate-700'
-                        }`}
+                        className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs"
+                        style={{
+                          background: active ? accent.bg : 'var(--bg-subtle)',
+                          border: active
+                            ? `1px solid ${accent.border}`
+                            : '1px solid var(--border-subtle)',
+                          transition:
+                            'background-color 110ms ease, border-color 110ms ease',
+                        }}
                       >
                         <div className="flex items-center gap-2 min-w-0">
                           <span
-                            className={`mono text-[10px] px-1.5 py-0.5 rounded border ${
-                              SPAN_COLORS[sp.colorRole]
-                            }`}
+                            className="w-1.5 h-3.5 rounded-full shrink-0"
+                            style={{ backgroundColor: accent.border }}
+                          />
+                          <span
+                            className="mono text-[10px] shrink-0"
+                            style={{ color: 'var(--text-muted)' }}
                           >
-                            [{sp.startByte}..{sp.endByte - 1}]
+                            {sp.startByte}..{sp.endByte - 1}
                           </span>
                           <span className="font-medium truncate">{sp.label}</span>
                         </div>
-                        <span className="mono text-slate-200 font-semibold whitespace-nowrap">
+                        <span className="mono font-semibold whitespace-nowrap">
                           {sp.displayValue}
                         </span>
                       </div>
@@ -455,34 +586,48 @@ export const PacketInspectorView: React.FC<PacketInspectorViewProps> = ({
 const RoleBadge: React.FC<{ pkt: PacketRecord }> = ({ pkt }) => {
   if (pkt.role === 'exception') {
     return (
-      <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-rose-500/20 text-rose-300 border border-rose-500/40">
+      <span className="mono px-1.5 py-0.5 rounded text-[10px] font-semibold bg-rose-500/15 text-rose-400 border border-rose-500/30">
         EXC
       </span>
     );
   }
   if (pkt.role === 'debug_log') {
     return (
-      <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-amber-500/20 text-amber-300 border border-amber-500/40">
-        FW LOG
+      <span className="mono px-1.5 py-0.5 rounded text-[10px] font-semibold bg-amber-500/15 text-amber-400 border border-amber-500/30">
+        LOG
       </span>
     );
   }
   if (pkt.role === 'master_req' || pkt.origin === 'LOCAL_TX') {
     return (
-      <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-sky-500/20 text-sky-300 border border-sky-500/40">
+      <span
+        className="mono px-1.5 py-0.5 rounded text-[10px] font-semibold"
+        style={{
+          background: 'rgba(59, 130, 246, 0.14)',
+          color: '#60a5fa',
+          border: '1px solid rgba(59, 130, 246, 0.28)',
+        }}
+      >
         REQ →
       </span>
     );
   }
   if (pkt.role === 'slave_res' || pkt.origin === 'SIM_TX') {
     return (
-      <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">
+      <span className="mono px-1.5 py-0.5 rounded text-[10px] font-semibold bg-emerald-500/12 text-emerald-400 border border-emerald-500/25">
         ← RES
       </span>
     );
   }
   return (
-    <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-slate-700/60 text-slate-300">
+    <span
+      className="mono px-1.5 py-0.5 rounded text-[10px] font-semibold"
+      style={{
+        background: 'var(--bg-subtle)',
+        color: 'var(--text-secondary)',
+        border: '1px solid var(--border-subtle)',
+      }}
+    >
       RX
     </span>
   );

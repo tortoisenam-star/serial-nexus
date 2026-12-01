@@ -21,25 +21,26 @@ import type {
 } from '@serial-nexus/shared';
 import { api } from '../../api/client';
 import { useNexusStore } from '../../store/useNexusStore';
+import { SegmentedControl, Switch } from '../ui/Primitives';
 
 interface ControlAutomationViewProps {
   sessionId: string;
 }
 
+type ControlSubTab = 'poller' | 'slave' | 'triggers' | 'sequence';
+
 export const ControlAutomationView: React.FC<ControlAutomationViewProps> = ({ sessionId }) => {
   const sessions = useNexusStore((s) => s.sessions);
-  const darkTheme = useNexusStore((s) => s.darkTheme);
   const targetSession =
     sessions.find((s) => s.id === sessionId) ?? sessions[0] ?? null;
 
-  const [subTab, setSubTab] = useState<'poller' | 'slave' | 'triggers' | 'sequence'>('poller');
+  const [subTab, setSubTab] = useState<ControlSubTab>('poller');
   const [txMode, setTxMode] = useState<'hex' | 'ascii'>('hex');
   const [txPayload, setTxPayload] = useState('01 03 00 00 00 08');
   const [txChecksum, setTxChecksum] = useState<ChecksumAlgo>('crc16_modbus');
   const [txAppendCrlf, setTxAppendCrlf] = useState(true);
   const [txStatus, setTxStatus] = useState<string | null>(null);
 
-  // New Poll Block Form
   const [pollName, setPollName] = useState('New Poll Group');
   const [pollSlave, setPollSlave] = useState(1);
   const [pollFc, setPollFc] = useState<1 | 2 | 3 | 4>(3);
@@ -47,7 +48,6 @@ export const ControlAutomationView: React.FC<ControlAutomationViewProps> = ({ se
   const [pollQty, setPollQty] = useState(8);
   const [pollInterval, setPollInterval] = useState(500);
 
-  // Behavioral Sequence Test Runner
   const [seqJson, setSeqJson] = useState<string>(() =>
     JSON.stringify(
       [
@@ -84,14 +84,28 @@ export const ControlAutomationView: React.FC<ControlAutomationViewProps> = ({ se
   const [seqResult, setSeqResult] = useState<SequenceRunResult | null>(null);
   const [seqRunning, setSeqRunning] = useState(false);
 
-  const surface = darkTheme ? 'bg-slate-900/80 border-slate-800' : 'bg-white border-slate-200';
-  const inputCls = darkTheme
-    ? 'bg-slate-950 border-slate-700 text-slate-200'
-    : 'bg-slate-50 border-slate-300 text-slate-900';
-
   if (!targetSession) {
-    return <div className="p-8 text-center text-slate-500 text-xs">활성 시리얼 세션이 없습니다.</div>;
+    return (
+      <div className="p-10 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
+        활성 시리얼 세션이 없습니다.
+      </div>
+    );
   }
+
+  const subOptions: Array<{ id: ControlSubTab; label: string; icon: React.ReactNode }> = [
+    { id: 'poller', label: '폴링 블록 & 매크로 TX', icon: <Send className="w-3.5 h-3.5" /> },
+    { id: 'slave', label: 'Slave HIL & 결함 주입', icon: <Cpu className="w-3.5 h-3.5" /> },
+    {
+      id: 'triggers',
+      label: `스마트 트리거 (${targetSession.triggers.length})`,
+      icon: <Bell className="w-3.5 h-3.5" />,
+    },
+    {
+      id: 'sequence',
+      label: '멀티포트 동작성 시퀀스 검증기',
+      icon: <Activity className="w-3.5 h-3.5" />,
+    },
+  ];
 
   const handleManualSend = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -210,46 +224,17 @@ export const ControlAutomationView: React.FC<ControlAutomationViewProps> = ({ se
   };
 
   return (
-    <div className="flex flex-col h-full min-h-0 gap-2">
+    <div className="flex flex-col h-full min-h-0 gap-2.5">
       {/* Sub-navigation */}
-      <div className={`flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg border ${surface}`}>
-        <div className="flex flex-wrap items-center gap-1.5 text-xs">
-          <button
-            onClick={() => setSubTab('poller')}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded font-medium ${
-              subTab === 'poller' ? 'bg-sky-600 text-white' : 'text-slate-400 hover:bg-slate-800'
-            }`}
-          >
-            <Send className="w-3.5 h-3.5" /> 폴링 블록 & 수동/매크로 TX
-          </button>
-          <button
-            onClick={() => setSubTab('slave')}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded font-medium ${
-              subTab === 'slave' ? 'bg-sky-600 text-white' : 'text-slate-400 hover:bg-slate-800'
-            }`}
-          >
-            <Cpu className="w-3.5 h-3.5" /> Slave HIL 에뮬레이터 & 결함 주입
-          </button>
-          <button
-            onClick={() => setSubTab('triggers')}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded font-medium ${
-              subTab === 'triggers' ? 'bg-sky-600 text-white' : 'text-slate-400 hover:bg-slate-800'
-            }`}
-          >
-            <Bell className="w-3.5 h-3.5" /> 스마트 트리거 ({targetSession.triggers.length})
-          </button>
-          <button
-            onClick={() => setSubTab('sequence')}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded font-medium ${
-              subTab === 'sequence' ? 'bg-sky-600 text-white' : 'text-slate-400 hover:bg-slate-800'
-            }`}
-          >
-            <Activity className="w-3.5 h-3.5" /> 멀티포트 동작성 시퀀스 검증기
-          </button>
-        </div>
-
-        <span className="text-xs text-slate-400">
-          대상 포트: <strong className="text-slate-200">{targetSession.label}</strong>
+      <div className="snx-panel rounded-xl px-3 py-1.5 flex flex-wrap items-center justify-between gap-2 shrink-0">
+        <SegmentedControl
+          options={subOptions}
+          value={subTab}
+          onChange={setSubTab}
+          size="xs"
+        />
+        <span className="text-xs" style={{ color: 'var(--text-secondary)' }}>
+          대상 채널: <strong style={{ color: 'var(--text-primary)' }}>{targetSession.label}</strong>
         </span>
       </div>
 
@@ -258,16 +243,14 @@ export const ControlAutomationView: React.FC<ControlAutomationViewProps> = ({ se
         {subTab === 'poller' && (
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
             {/* Manual TX & Macros */}
-            <div className={`rounded-lg border p-3 space-y-3 ${surface}`}>
-              <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-                수동 패킷 송신기 (자동 체크섬 계산) & 매크로
-              </h3>
-              <form onSubmit={handleManualSend} className="space-y-2 text-xs">
-                <div className="flex flex-wrap gap-2">
+            <div className="snx-panel rounded-xl p-3.5 space-y-3">
+              <h3 className="snx-eyebrow">수동 패킷 송신기 (자동 체크섬) & 매크로</h3>
+              <form onSubmit={handleManualSend} className="space-y-2.5 text-xs">
+                <div className="flex flex-wrap items-center gap-2">
                   <select
                     value={txMode}
                     onChange={(e) => setTxMode(e.target.value as 'hex' | 'ascii')}
-                    className={`px-2 py-1.5 rounded border ${inputCls}`}
+                    className="snx-input px-2 py-1.5 rounded-lg"
                   >
                     <option value="hex">HEX</option>
                     <option value="ascii">ASCII</option>
@@ -275,7 +258,7 @@ export const ControlAutomationView: React.FC<ControlAutomationViewProps> = ({ se
                   <select
                     value={txChecksum}
                     onChange={(e) => setTxChecksum(e.target.value as ChecksumAlgo)}
-                    className={`px-2 py-1.5 rounded border ${inputCls}`}
+                    className="snx-input px-2 py-1.5 rounded-lg"
                   >
                     <option value="none">체크섬 없음</option>
                     <option value="crc16_modbus">+ CRC-16 Modbus</option>
@@ -288,14 +271,11 @@ export const ControlAutomationView: React.FC<ControlAutomationViewProps> = ({ se
                     <option value="lrc">+ LRC</option>
                   </select>
                   {txMode === 'ascii' && (
-                    <label className="flex items-center gap-1 text-slate-300">
-                      <input
-                        type="checkbox"
-                        checked={txAppendCrlf}
-                        onChange={(e) => setTxAppendCrlf(e.target.checked)}
-                      />
-                      \r\n 추가
-                    </label>
+                    <Switch
+                      checked={txAppendCrlf}
+                      onChange={setTxAppendCrlf}
+                      label="\\r\\n 추가"
+                    />
                   )}
                 </div>
                 <div className="flex gap-2">
@@ -304,30 +284,32 @@ export const ControlAutomationView: React.FC<ControlAutomationViewProps> = ({ se
                     value={txPayload}
                     onChange={(e) => setTxPayload(e.target.value)}
                     placeholder="01 03 00 00 00 08"
-                    className={`flex-1 px-2.5 py-1.5 mono rounded border outline-none ${inputCls}`}
+                    className="snx-input flex-1 px-2.5 py-1.5 mono rounded-lg"
                   />
-                  <button
-                    type="submit"
-                    className="px-3 py-1.5 rounded bg-sky-600 hover:bg-sky-500 text-white font-medium flex items-center gap-1"
-                  >
+                  <button type="submit" className="snx-btn-primary px-3.5 py-1.5 text-xs">
                     <Send className="w-3.5 h-3.5" /> 전송
                   </button>
                 </div>
                 {txStatus && (
-                  <div className="mono text-[11px] px-2 py-1 rounded bg-slate-950/60 border border-slate-800 text-emerald-300">
+                  <div
+                    className="mono text-[11px] px-2.5 py-1.5 rounded-lg text-emerald-400"
+                    style={{
+                      background: 'var(--bg-subtle)',
+                      border: '1px solid var(--border-subtle)',
+                    }}
+                  >
                     {txStatus}
                   </div>
                 )}
               </form>
 
               <div>
-                <div className="text-[11px] uppercase tracking-wider text-slate-400 mb-1.5">
-                  원클릭 매크로 버튼
-                </div>
-                <div className="flex flex-wrap gap-2">
+                <div className="snx-eyebrow mb-1.5">원클릭 매크로</div>
+                <div className="flex flex-wrap gap-1.5">
                   {targetSession.macros.map((m) => (
                     <button
                       key={m.id}
+                      type="button"
                       onClick={() =>
                         void api
                           .sendPacket(targetSession.id, {
@@ -341,41 +323,41 @@ export const ControlAutomationView: React.FC<ControlAutomationViewProps> = ({ se
                           .catch((err) => setTxStatus(String(err)))
                       }
                       title={m.description || m.payload}
-                      className="px-2.5 py-1.5 rounded border border-slate-700 hover:border-sky-500 bg-slate-950/60 text-xs text-slate-200 transition"
+                      className="snx-btn px-2.5 py-1.5 text-xs"
                     >
-                      ▶ {m.name}
+                      <Play className="w-3 h-3 text-emerald-500" /> {m.name}
                     </button>
                   ))}
                   {targetSession.macros.length === 0 && (
-                    <span className="text-xs text-slate-500">등록된 매크로가 없습니다.</span>
+                    <span className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                      등록된 매크로가 없습니다.
+                    </span>
                   )}
                 </div>
               </div>
             </div>
 
             {/* Multi-Poll Blocks */}
-            <div className={`rounded-lg border p-3 space-y-3 ${surface}`}>
-              <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-                다중 Poll 블록 스케줄러 (Active Poller 모드 시 순차 실행)
-              </h3>
+            <div className="snx-panel rounded-xl p-3.5 space-y-3">
+              <h3 className="snx-eyebrow">다중 Poll 블록 스케줄러</h3>
               <div className="grid grid-cols-6 gap-1.5 text-xs">
                 <input
                   value={pollName}
                   onChange={(e) => setPollName(e.target.value)}
                   placeholder="이름"
-                  className={`col-span-2 px-2 py-1 rounded border ${inputCls}`}
+                  className="snx-input col-span-2 px-2 py-1 rounded-lg"
                 />
                 <input
                   type="number"
                   value={pollSlave}
                   onChange={(e) => setPollSlave(Number(e.target.value))}
                   title="Slave ID"
-                  className={`px-2 py-1 rounded border ${inputCls}`}
+                  className="snx-input px-2 py-1 mono rounded-lg"
                 />
                 <select
                   value={pollFc}
                   onChange={(e) => setPollFc(Number(e.target.value) as 1 | 2 | 3 | 4)}
-                  className={`px-1 py-1 rounded border ${inputCls}`}
+                  className="snx-input px-1.5 py-1 rounded-lg"
                 >
                   <option value={3}>FC3 Hold</option>
                   <option value={4}>FC4 Input</option>
@@ -387,7 +369,7 @@ export const ControlAutomationView: React.FC<ControlAutomationViewProps> = ({ se
                   value={pollStart}
                   onChange={(e) => setPollStart(Number(e.target.value))}
                   title="Start Addr"
-                  className={`px-2 py-1 rounded border ${inputCls}`}
+                  className="snx-input px-2 py-1 mono rounded-lg"
                 />
                 <div className="flex gap-1">
                   <input
@@ -395,24 +377,25 @@ export const ControlAutomationView: React.FC<ControlAutomationViewProps> = ({ se
                     value={pollQty}
                     onChange={(e) => setPollQty(Number(e.target.value))}
                     title="Qty"
-                    className={`w-12 px-1 py-1 rounded border ${inputCls}`}
+                    className="snx-input w-12 px-1.5 py-1 mono rounded-lg"
                   />
                   <button
+                    type="button"
                     onClick={addPollBlock}
-                    className="px-2 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white"
+                    className="snx-btn-primary px-2 py-1"
                     title="Poll 블록 추가"
                   >
                     <Plus className="w-3.5 h-3.5" />
                   </button>
                 </div>
               </div>
-              <div className="flex items-center gap-2 text-xs text-slate-400">
-                <span>주기(ms):</span>
+              <div className="flex items-center gap-2 text-xs" style={{ color: 'var(--text-secondary)' }}>
+                <span>폴링 주기(ms):</span>
                 <input
                   type="number"
                   value={pollInterval}
                   onChange={(e) => setPollInterval(Number(e.target.value))}
-                  className={`w-20 px-2 py-0.5 rounded border ${inputCls}`}
+                  className="snx-input w-20 px-2 py-0.5 mono rounded-md"
                 />
               </div>
 
@@ -420,30 +403,32 @@ export const ControlAutomationView: React.FC<ControlAutomationViewProps> = ({ se
                 {targetSession.pollBlocks.map((b) => (
                   <div
                     key={b.id}
-                    className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded border border-slate-800 bg-slate-950/50 text-xs"
+                    className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-xs"
+                    style={{
+                      background: 'var(--bg-subtle)',
+                      border: '1px solid var(--border-subtle)',
+                    }}
                   >
-                    <div className="flex items-center gap-2">
-                      <input
-                        type="checkbox"
-                        checked={b.enabled}
-                        onChange={() => void togglePollBlock(b.id)}
-                      />
+                    <div className="flex items-center gap-2.5">
+                      <Switch checked={b.enabled} onChange={() => void togglePollBlock(b.id)} />
                       <div>
                         <div className="font-medium">{b.name}</div>
-                        <div className="mono text-[11px] text-slate-400">
+                        <div className="mono text-[11px]" style={{ color: 'var(--text-muted)' }}>
                           Slave #{b.slaveId} · FC{b.functionCode} · @0x
                           {b.startAddress.toString(16).toUpperCase().padStart(4, '0')} × {b.quantity} ·{' '}
                           {b.intervalMs}ms
                         </div>
                       </div>
                     </div>
-                    <div className="flex items-center gap-3 mono text-[11px] text-slate-400">
+                    <div className="flex items-center gap-3 mono text-[11px]" style={{ color: 'var(--text-secondary)' }}>
                       <span>
                         TX:{b.txCount} RX:{b.rxCount} TO:{b.timeoutCount}
                       </span>
                       <button
+                        type="button"
                         onClick={() => void deletePollBlock(b.id)}
-                        className="text-slate-500 hover:text-rose-400"
+                        className="snx-press hover:text-rose-400"
+                        style={{ color: 'var(--text-muted)' }}
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
@@ -457,48 +442,47 @@ export const ControlAutomationView: React.FC<ControlAutomationViewProps> = ({ se
 
         {subTab === 'slave' && (
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
-            <div className={`rounded-lg border p-3 space-y-3 text-xs ${surface}`}>
+            <div className="snx-panel rounded-xl p-3.5 space-y-3 text-xs">
               <div className="flex items-center justify-between">
-                <h3 className="font-semibold uppercase tracking-wider text-slate-400">
-                  Slave Auto-Responder (외부 장비 대역 모사)
-                </h3>
-                <label className="flex items-center gap-2 font-medium">
-                  <input
-                    type="checkbox"
-                    checked={targetSession.slaveConfig.enabled}
-                    onChange={(e) => void updateSlave({ enabled: e.target.checked })}
-                  />
-                  자동 응답 활성화
-                </label>
+                <h3 className="snx-eyebrow">Slave Auto-Responder (외부 장비 대역 모사)</h3>
+                <Switch
+                  checked={targetSession.slaveConfig.enabled}
+                  onChange={(checked) => void updateSlave({ enabled: checked })}
+                  label="자동 응답"
+                />
               </div>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-2 gap-2.5">
                 <div>
-                  <label className="block text-slate-400 mb-1">응답 Slave ID</label>
+                  <label className="block mb-1" style={{ color: 'var(--text-secondary)' }}>
+                    응답 Slave ID
+                  </label>
                   <input
                     type="number"
                     value={targetSession.slaveConfig.slaveId}
                     onChange={(e) => void updateSlave({ slaveId: Number(e.target.value) })}
-                    className={`w-full px-2 py-1 rounded border ${inputCls}`}
+                    className="snx-input w-full px-2.5 py-1.5 mono rounded-lg"
                   />
                 </div>
                 <div>
-                  <label className="block text-slate-400 mb-1">인위적 응답 지연 (ms)</label>
+                  <label className="block mb-1" style={{ color: 'var(--text-secondary)' }}>
+                    인위적 응답 지연 (ms)
+                  </label>
                   <input
                     type="number"
                     value={targetSession.slaveConfig.responseDelayMs}
                     onChange={(e) => void updateSlave({ responseDelayMs: Number(e.target.value) })}
-                    className={`w-full px-2 py-1 rounded border ${inputCls}`}
+                    className="snx-input w-full px-2.5 py-1.5 mono rounded-lg"
                   />
                 </div>
               </div>
 
-              {/* Fault Injection */}
-              <div className="p-2.5 rounded border border-rose-500/30 bg-rose-500/10 space-y-2">
-                <div className="flex items-center gap-1.5 font-semibold text-rose-300">
+              <div className="p-3 rounded-xl border border-rose-500/30 bg-rose-500/10 space-y-2.5">
+                <div className="flex items-center gap-1.5 font-semibold text-rose-400">
                   <ShieldAlert className="w-4 h-4" /> 결함 주입 (Fault Injection — MCU 페일세이프 검증)
                 </div>
                 <div className="flex flex-wrap items-center gap-3">
                   <button
+                    type="button"
                     onClick={() =>
                       void updateSlave({
                         faultInjection: {
@@ -507,47 +491,46 @@ export const ControlAutomationView: React.FC<ControlAutomationViewProps> = ({ se
                         },
                       })
                     }
-                    className="px-2.5 py-1 rounded bg-rose-600/80 hover:bg-rose-600 text-white"
+                    className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-medium snx-press"
                   >
-                    다음 3회 무응답(Timeout) 주입 (남음: {targetSession.slaveConfig.faultInjection.dropNextCount})
+                    다음 3회 무응답(Timeout) 주입 (남음:{' '}
+                    {targetSession.slaveConfig.faultInjection.dropNextCount})
                   </button>
-                  <label className="flex items-center gap-1.5 text-rose-200">
-                    <input
-                      type="checkbox"
-                      checked={targetSession.slaveConfig.faultInjection.corruptCrc}
-                      onChange={(e) =>
-                        void updateSlave({
-                          faultInjection: {
-                            ...targetSession.slaveConfig.faultInjection,
-                            corruptCrc: e.target.checked,
-                          },
-                        })
-                      }
-                    />
-                    CRC 고의 오염
-                  </label>
+                  <Switch
+                    checked={targetSession.slaveConfig.faultInjection.corruptCrc}
+                    onChange={(checked) =>
+                      void updateSlave({
+                        faultInjection: {
+                          ...targetSession.slaveConfig.faultInjection,
+                          corruptCrc: checked,
+                        },
+                      })
+                    }
+                    label="CRC 고의 오염"
+                  />
                 </div>
               </div>
             </div>
 
-            <div className={`rounded-lg border p-3 space-y-2 text-xs ${surface}`}>
+            <div className="snx-panel rounded-xl p-3.5 space-y-2.5 text-xs">
               <div className="flex items-center justify-between">
-                <h3 className="font-semibold uppercase tracking-wider text-slate-400">
-                  동적 파형 생성기 (Ramp / Sine / Toggle)
-                </h3>
-                <button
-                  onClick={() => void addGenerator()}
-                  className="px-2 py-1 rounded bg-sky-600 text-white flex items-center gap-1"
-                >
+                <h3 className="snx-eyebrow">동적 파형 생성기 (Ramp / Sine / Toggle)</h3>
+                <button type="button" onClick={() => void addGenerator()} className="snx-btn-primary px-2.5 py-1 text-xs">
                   <Plus className="w-3.5 h-3.5" /> 파형 추가
                 </button>
               </div>
               {targetSession.slaveConfig.generators.map((g) => (
                 <div
                   key={g.id}
-                  className="flex flex-wrap items-center gap-2 p-2 rounded border border-slate-800 bg-slate-950/50"
+                  className="flex flex-wrap items-center gap-2.5 p-2.5 rounded-lg"
+                  style={{
+                    background: 'var(--bg-subtle)',
+                    border: '1px solid var(--border-subtle)',
+                  }}
                 >
-                  <span className="mono text-sky-400">Reg {g.address}</span>
+                  <span className="mono font-semibold" style={{ color: 'var(--accent-signal)' }}>
+                    Reg {g.address}
+                  </span>
                   <select
                     value={g.mode}
                     onChange={(e) =>
@@ -557,19 +540,19 @@ export const ControlAutomationView: React.FC<ControlAutomationViewProps> = ({ se
                         ),
                       })
                     }
-                    className={`px-1.5 py-0.5 rounded border ${inputCls}`}
+                    className="snx-input px-2 py-1 rounded-md"
                   >
                     <option value="sine">Sine</option>
                     <option value="ramp">Ramp</option>
                     <option value="toggle">Toggle</option>
                   </select>
-                  <span>Min:{g.min}</span>
-                  <span>Max:{g.max}</span>
-                  <span>{g.stepOrPeriodMs}ms</span>
+                  <span className="mono" style={{ color: 'var(--text-secondary)' }}>
+                    Min:{g.min} · Max:{g.max} · {g.stepOrPeriodMs}ms
+                  </span>
                 </div>
               ))}
               {targetSession.slaveConfig.generators.length === 0 && (
-                <p className="text-slate-500">
+                <p style={{ color: 'var(--text-muted)' }}>
                   파형을 추가하면 슬레이브 레지스터 값이 시간에 따라 자동으로 변합니다.
                 </p>
               )}
@@ -578,21 +561,21 @@ export const ControlAutomationView: React.FC<ControlAutomationViewProps> = ({ se
         )}
 
         {subTab === 'triggers' && (
-          <div className={`rounded-lg border p-3 space-y-3 text-xs ${surface}`}>
+          <div className="snx-panel rounded-xl p-3.5 space-y-3 text-xs">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="font-semibold uppercase tracking-wider text-slate-400">
-                자동 이벤트 북마크 & 조건부 액션 트리거
-              </h3>
+              <h3 className="snx-eyebrow">자동 이벤트 북마크 & 조건부 액션 트리거</h3>
               <div className="flex gap-1.5">
                 <button
+                  type="button"
                   onClick={() => void addTrigger('crc_error')}
-                  className="px-2 py-1 rounded border border-slate-700 hover:border-sky-500"
+                  className="snx-btn px-2.5 py-1 text-xs"
                 >
                   + CRC 오류 트리거
                 </button>
                 <button
+                  type="button"
                   onClick={() => void addTrigger('state_change')}
-                  className="px-2 py-1 rounded border border-slate-700 hover:border-sky-500"
+                  className="snx-btn px-2.5 py-1 text-xs"
                 >
                   + 상태 천이 트리거
                 </button>
@@ -602,11 +585,14 @@ export const ControlAutomationView: React.FC<ControlAutomationViewProps> = ({ se
               {targetSession.triggers.map((t) => (
                 <div
                   key={t.id}
-                  className="flex items-center justify-between px-3 py-2 rounded border border-slate-800 bg-slate-950/50"
+                  className="flex items-center justify-between px-3 py-2 rounded-lg"
+                  style={{
+                    background: 'var(--bg-subtle)',
+                    border: '1px solid var(--border-subtle)',
+                  }}
                 >
-                  <div className="flex items-center gap-2">
-                    <input
-                      type="checkbox"
+                  <div className="flex items-center gap-2.5">
+                    <Switch
                       checked={t.enabled}
                       onChange={() =>
                         void api.updateSession(targetSession.id, {
@@ -618,20 +604,23 @@ export const ControlAutomationView: React.FC<ControlAutomationViewProps> = ({ se
                     />
                     <div>
                       <div className="font-medium">{t.name}</div>
-                      <div className="text-[11px] text-slate-400">
-                        조건: {t.conditionType} {t.targetKey ? `(${t.targetKey} ${t.operator} ${t.thresholdValue})` : ''}
+                      <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                        조건: {t.conditionType}{' '}
+                        {t.targetKey ? `(${t.targetKey} ${t.operator} ${t.thresholdValue})` : ''}
                       </div>
                     </div>
                   </div>
-                  <div className="flex items-center gap-3 mono text-slate-400">
+                  <div className="flex items-center gap-3 mono" style={{ color: 'var(--text-secondary)' }}>
                     <span>Hits: {t.hitCount}</span>
                     <button
+                      type="button"
                       onClick={() =>
                         void api.updateSession(targetSession.id, {
                           triggers: targetSession.triggers.filter((x) => x.id !== t.id),
                         })
                       }
-                      className="text-slate-500 hover:text-rose-400"
+                      className="snx-press hover:text-rose-400"
+                      style={{ color: 'var(--text-muted)' }}
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
@@ -644,15 +633,14 @@ export const ControlAutomationView: React.FC<ControlAutomationViewProps> = ({ se
 
         {subTab === 'sequence' && (
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
-            <div className={`rounded-lg border p-3 flex flex-col gap-2 text-xs ${surface}`}>
+            <div className="snx-panel rounded-xl p-3.5 flex flex-col gap-2.5 text-xs">
               <div className="flex items-center justify-between">
-                <h3 className="font-semibold uppercase tracking-wider text-slate-400">
-                  크로스포트 동작성 시퀀스 시나리오 (JSON)
-                </h3>
+                <h3 className="snx-eyebrow">크로스포트 동작성 시퀀스 시나리오 (JSON)</h3>
                 <button
+                  type="button"
                   onClick={() => void runSequenceTest()}
                   disabled={seqRunning}
-                  className="px-3 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-medium flex items-center gap-1 disabled:opacity-50"
+                  className="snx-btn-primary px-3 py-1.5 text-xs"
                 >
                   <Play className="w-3.5 h-3.5" /> {seqRunning ? '실행 중...' : '시퀀스 실행'}
                 </button>
@@ -661,25 +649,23 @@ export const ControlAutomationView: React.FC<ControlAutomationViewProps> = ({ se
                 value={seqJson}
                 onChange={(e) => setSeqJson(e.target.value)}
                 rows={14}
-                className={`w-full p-2.5 mono text-xs rounded border outline-none ${inputCls}`}
+                className="snx-input w-full p-3 mono text-xs rounded-lg resize-none"
               />
             </div>
 
-            <div className={`rounded-lg border p-3 space-y-2 text-xs ${surface}`}>
-              <h3 className="font-semibold uppercase tracking-wider text-slate-400">
-                검증 결과 (Pass / Fail & 타이밍)
-              </h3>
+            <div className="snx-panel rounded-xl p-3.5 space-y-2.5 text-xs">
+              <h3 className="snx-eyebrow">검증 결과 (Pass / Fail & 타이밍)</h3>
               {!seqResult ? (
-                <div className="text-slate-500 py-8 text-center">
+                <div className="py-12 text-center" style={{ color: 'var(--text-muted)' }}>
                   시퀀스를 실행하면 UART 채널 간 반응 시간과 판정 결과가 표시됩니다.
                 </div>
               ) : (
                 <div className="space-y-2">
                   <div
-                    className={`flex items-center justify-between p-2.5 rounded border font-semibold ${
+                    className={`flex items-center justify-between p-2.5 rounded-lg border font-semibold ${
                       seqResult.passed
-                        ? 'bg-emerald-500/20 border-emerald-500/50 text-emerald-300'
-                        : 'bg-rose-500/20 border-rose-500/50 text-rose-300'
+                        ? 'bg-emerald-500/12 border-emerald-500/35 text-emerald-400'
+                        : 'bg-rose-500/12 border-rose-500/35 text-rose-400'
                     }`}
                   >
                     <span className="flex items-center gap-1.5">
@@ -695,15 +681,30 @@ export const ControlAutomationView: React.FC<ControlAutomationViewProps> = ({ se
                   {seqResult.steps.map((st) => (
                     <div
                       key={st.stepId}
-                      className="flex items-start justify-between gap-2 p-2 rounded border border-slate-800 bg-slate-950/50"
+                      className="flex items-start justify-between gap-2 p-2.5 rounded-lg"
+                      style={{
+                        background: 'var(--bg-subtle)',
+                        border: '1px solid var(--border-subtle)',
+                      }}
                     >
                       <div>
-                        <div className="font-medium">
-                          {st.passed ? '✅' : '❌'} {st.stepId} ({st.type})
+                        <div className="font-medium flex items-center gap-1.5">
+                          <span
+                            className={`w-1.5 h-1.5 rounded-full ${
+                              st.passed ? 'bg-emerald-500' : 'bg-rose-500'
+                            }`}
+                          />
+                          <span>
+                            {st.stepId} ({st.type})
+                          </span>
                         </div>
-                        <div className="text-[11px] text-slate-400">{st.detail}</div>
+                        <div className="text-[11px] mt-0.5" style={{ color: 'var(--text-secondary)' }}>
+                          {st.detail}
+                        </div>
                       </div>
-                      <span className="mono text-[11px] text-slate-400">{st.elapsedMs}ms</span>
+                      <span className="mono text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                        {st.elapsedMs}ms
+                      </span>
                     </div>
                   ))}
                 </div>

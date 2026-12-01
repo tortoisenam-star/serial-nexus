@@ -14,6 +14,7 @@ import {
 import type { DecodedPacket, PacketRecord, RecordingInfo } from '@serial-nexus/shared';
 import { api } from '../../api/client';
 import { useNexusStore } from '../../store/useNexusStore';
+import { SegmentedControl } from '../ui/Primitives';
 import { PacketInspectorView } from './PacketInspectorView';
 
 const DEFAULT_YAML_TEMPLATE = `id: custom-sensor-v1
@@ -21,11 +22,13 @@ name: Custom Sensor Protocol
 version: 1.0.0
 description: Custom binary protocol with XOR8 checksum
 framing:
-  mode: delimiter
-  startBytes: [2]
-  endBytes: [3]
-  includeDelimiters: true
-minLength: 10
+  mode: header-length
+  headerBytes: [2]
+  lengthOffset: 3
+  lengthBytes: 1
+  totalLengthOffset: 6
+  maxFrameSize: 256
+minLength: 12
 checksum:
   algo: xor8
   startOffset: 1
@@ -54,14 +57,17 @@ interface ProtocolStudioViewProps {
   sessionId: string;
 }
 
+const STUDIO_MODE_OPTIONS = [
+  { id: 'studio', label: '프로토콜 파서 스튜디오 (YAML / TS 핫리로드)', icon: <Code2 className="w-3.5 h-3.5" /> },
+  { id: 'recordings', label: 'SQLite 녹화 보관함 & 사후 재파싱 · 리플레이', icon: <Database className="w-3.5 h-3.5" /> },
+];
+
 export const ProtocolStudioView: React.FC<ProtocolStudioViewProps> = ({ sessionId }) => {
   const protocols = useNexusStore((s) => s.protocols);
   const packets = useNexusStore((s) => s.packets);
-  const darkTheme = useNexusStore((s) => s.darkTheme);
 
   const [modeTab, setModeTab] = useState<'studio' | 'recordings'>('studio');
 
-  // Studio Editor State
   const [selectedProtoId, setSelectedProtoId] = useState<string>('stx-sensor-yaml');
   const [fileName, setFileName] = useState('custom-sensor-v1.yaml');
   const [format, setFormat] = useState<'yaml' | 'json' | 'ts'>('yaml');
@@ -71,7 +77,6 @@ export const ProtocolStudioView: React.FC<ProtocolStudioViewProps> = ({ sessionI
   const [dryRunResults, setDryRunResults] = useState<Array<{ hex: string; decoded: DecodedPacket }>>([]);
   const [saveMsg, setSaveMsg] = useState<string | null>(null);
 
-  // Recordings & Replay State
   const [recordings, setRecordings] = useState<RecordingInfo[]>([]);
   const [selectedRecId, setSelectedRecId] = useState<string | null>(null);
   const [reparseProtoId, setReparseProtoId] = useState<string>('modbus-rtu');
@@ -203,51 +208,34 @@ export const ProtocolStudioView: React.FC<ProtocolStudioViewProps> = ({ sessionI
     ev.target.value = '';
   };
 
-  const surface = darkTheme ? 'bg-slate-900/80 border-slate-800' : 'bg-white border-slate-200';
-  const inputCls = darkTheme
-    ? 'bg-slate-950 border-slate-700 text-slate-200'
-    : 'bg-slate-50 border-slate-300 text-slate-900';
-
   return (
-    <div className="flex flex-col h-full min-h-0 gap-2">
+    <div className="flex flex-col h-full min-h-0 gap-2.5">
       {/* Header Switcher */}
-      <div className={`flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg border ${surface}`}>
-        <div className="flex items-center gap-2 text-xs">
-          <button
-            onClick={() => setModeTab('studio')}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded font-medium ${
-              modeTab === 'studio' ? 'bg-sky-600 text-white' : 'text-slate-400 hover:bg-slate-800'
-            }`}
-          >
-            <Code2 className="w-3.5 h-3.5" /> 프로토콜 파서 스튜디오 (YAML / TS 핫리로드)
-          </button>
-          <button
-            onClick={() => setModeTab('recordings')}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded font-medium ${
-              modeTab === 'recordings' ? 'bg-sky-600 text-white' : 'text-slate-400 hover:bg-slate-800'
-            }`}
-          >
-            <Database className="w-3.5 h-3.5" /> SQLite 녹화 보관함 & 사후 재파싱 · 리플레이
-          </button>
-        </div>
+      <div className="snx-panel rounded-xl px-3 py-1.5 flex flex-wrap items-center justify-between gap-2 shrink-0">
+        <SegmentedControl
+          options={STUDIO_MODE_OPTIONS}
+          value={modeTab}
+          onChange={(v) => setModeTab(v as 'studio' | 'recordings')}
+          size="xs"
+        />
 
         {saveMsg && (
-          <span className="text-xs px-2.5 py-1 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">
+          <span className="text-xs px-2.5 py-1 rounded-md bg-emerald-500/15 text-emerald-400 border border-emerald-500/35">
             {saveMsg}
           </span>
         )}
       </div>
 
       {modeTab === 'studio' ? (
-        <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-2">
+        <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-2.5">
           {/* Editor (7 cols) */}
-          <div className={`lg:col-span-7 flex flex-col min-h-0 rounded-lg border p-3 gap-2 text-xs ${surface}`}>
+          <div className="snx-panel lg:col-span-7 flex flex-col min-h-0 rounded-xl p-3.5 gap-2.5 text-xs">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
                 <select
                   value={selectedProtoId}
                   onChange={(e) => void loadPlugin(e.target.value)}
-                  className={`px-2 py-1 rounded border ${inputCls}`}
+                  className="snx-input px-2 py-1 rounded-lg"
                 >
                   {protocols
                     .filter((p) => p.editable)
@@ -260,13 +248,13 @@ export const ProtocolStudioView: React.FC<ProtocolStudioViewProps> = ({ sessionI
                 <input
                   value={fileName}
                   onChange={(e) => setFileName(e.target.value)}
-                  className={`w-48 px-2 py-1 mono rounded border ${inputCls}`}
+                  className="snx-input w-44 px-2 py-1 mono rounded-lg"
                   placeholder="my-proto.yaml"
                 />
                 <select
                   value={format}
                   onChange={(e) => setFormat(e.target.value as 'yaml' | 'json' | 'ts')}
-                  className={`px-2 py-1 rounded border ${inputCls}`}
+                  className="snx-input px-2 py-1 rounded-lg"
                 >
                   <option value="yaml">YAML</option>
                   <option value="json">JSON</option>
@@ -274,17 +262,13 @@ export const ProtocolStudioView: React.FC<ProtocolStudioViewProps> = ({ sessionI
                 </select>
               </div>
               <div className="flex items-center gap-1.5">
-                <button
-                  onClick={() => void handleDryRun()}
-                  className="flex items-center gap-1 px-2.5 py-1 rounded bg-violet-600 hover:bg-violet-500 text-white font-medium"
-                >
-                  <FlaskConical className="w-3.5 h-3.5" /> 테스트 파싱
+                <button type="button" onClick={() => void handleDryRun()} className="snx-btn px-2.5 py-1 text-xs">
+                  <FlaskConical className="w-3.5 h-3.5" style={{ color: 'var(--accent-signal)' }} />
+                  <span>테스트 파싱</span>
                 </button>
-                <button
-                  onClick={() => void handleSaveHotReload()}
-                  className="flex items-center gap-1 px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-medium"
-                >
-                  <Save className="w-3.5 h-3.5" /> 저장 & 핫리로드
+                <button type="button" onClick={() => void handleSaveHotReload()} className="snx-btn-primary px-3 py-1 text-xs">
+                  <Save className="w-3.5 h-3.5" />
+                  <span>저장 & 핫리로드</span>
                 </button>
               </div>
             </div>
@@ -293,20 +277,15 @@ export const ProtocolStudioView: React.FC<ProtocolStudioViewProps> = ({ sessionI
               value={sourceCode}
               onChange={(e) => setSourceCode(e.target.value)}
               spellCheck={false}
-              className={`flex-1 min-h-[260px] p-2.5 mono text-xs rounded border outline-none resize-none ${inputCls}`}
+              className="snx-input flex-1 min-h-[260px] p-3 mono text-xs rounded-lg resize-none"
             />
           </div>
 
           {/* Live Dry-Run Preview (5 cols) */}
-          <div className={`lg:col-span-5 flex flex-col min-h-0 rounded-lg border p-3 gap-2 text-xs overflow-auto ${surface}`}>
+          <div className="snx-panel lg:col-span-5 flex flex-col min-h-0 rounded-xl p-3.5 gap-2.5 text-xs overflow-auto">
             <div className="flex items-center justify-between">
-              <span className="font-semibold uppercase tracking-wider text-slate-400">
-                샘플 Hex 테스트 벤치
-              </span>
-              <button
-                onClick={loadLiveSamples}
-                className="px-2 py-1 rounded border border-slate-700 hover:border-sky-500 text-slate-300"
-              >
+              <span className="snx-eyebrow">샘플 Hex 테스트 벤치</span>
+              <button type="button" onClick={loadLiveSamples} className="snx-btn px-2.5 py-1 text-xs">
                 실시간 캡처 패킷 불러오기
               </button>
             </div>
@@ -314,12 +293,12 @@ export const ProtocolStudioView: React.FC<ProtocolStudioViewProps> = ({ sessionI
               value={sampleHex}
               onChange={(e) => setSampleHex(e.target.value)}
               rows={3}
-              className={`w-full p-2 mono text-xs rounded border outline-none ${inputCls}`}
+              className="snx-input w-full p-2.5 mono text-xs rounded-lg"
               placeholder="테스트할 Hex 프레임들을 줄바꿈으로 입력..."
             />
 
             {dryRunError && (
-              <div className="p-2 rounded bg-rose-500/20 border border-rose-500/50 text-rose-300 mono">
+              <div className="p-2.5 rounded-lg bg-rose-500/15 border border-rose-500/35 text-rose-400 mono">
                 {dryRunError}
               </div>
             )}
@@ -328,27 +307,38 @@ export const ProtocolStudioView: React.FC<ProtocolStudioViewProps> = ({ sessionI
               {dryRunResults.map((r, i) => (
                 <div
                   key={i}
-                  className="p-2.5 rounded border border-slate-800 bg-slate-950/60 space-y-1.5"
+                  className="p-3 rounded-lg space-y-2"
+                  style={{
+                    background: 'var(--bg-subtle)',
+                    border: '1px solid var(--border-subtle)',
+                  }}
                 >
-                  <div className="flex items-center justify-between">
-                    <span className="font-semibold text-sky-400">{r.decoded.summary}</span>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold" style={{ color: 'var(--accent-signal)' }}>
+                      {r.decoded.summary}
+                    </span>
                     <span
-                      className={`px-1.5 py-0.5 rounded text-[10px] ${
+                      className={`mono px-1.5 py-0.5 rounded text-[10px] font-semibold ${
                         r.decoded.valid
-                          ? 'bg-emerald-500/20 text-emerald-300'
-                          : 'bg-rose-500/20 text-rose-300'
+                          ? 'bg-emerald-500/15 text-emerald-400'
+                          : 'bg-rose-500/15 text-rose-400'
                       }`}
                     >
                       {r.decoded.valid ? 'VALID' : 'INVALID'}
                     </span>
                   </div>
-                  <div className="flex flex-wrap gap-1">
+                  <div className="flex flex-wrap gap-1.5">
                     {r.decoded.spans.map((sp, si) => (
                       <span
                         key={si}
-                        className="mono text-[10px] px-1.5 py-0.5 rounded border border-slate-700 bg-slate-900"
+                        className="mono text-[10.5px] px-2 py-0.5 rounded"
+                        style={{
+                          background: 'var(--bg-panel)',
+                          border: '1px solid var(--border-subtle)',
+                        }}
                       >
-                        <strong className="text-sky-300">{sp.label}</strong>: {sp.displayValue}
+                        <strong style={{ color: 'var(--text-secondary)' }}>{sp.label}</strong>:{' '}
+                        {sp.displayValue}
                       </span>
                     ))}
                   </div>
@@ -358,22 +348,17 @@ export const ProtocolStudioView: React.FC<ProtocolStudioViewProps> = ({ sessionI
           </div>
         </div>
       ) : (
-        <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-2">
+        <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-2.5">
           {/* Recordings List (4 cols) */}
-          <div className={`lg:col-span-4 flex flex-col min-h-0 rounded-lg border p-3 gap-2 text-xs ${surface}`}>
+          <div className="snx-panel lg:col-span-4 flex flex-col min-h-0 rounded-xl p-3.5 gap-2.5 text-xs">
             <div className="flex items-center justify-between">
-              <span className="font-semibold uppercase tracking-wider text-slate-400">
-                녹화 세션 ({recordings.length})
-              </span>
+              <span className="snx-eyebrow">녹화 세션 ({recordings.length})</span>
               <div className="flex items-center gap-1.5">
-                <label className="flex items-center gap-1 px-2 py-1 rounded border border-slate-700 hover:border-sky-500 cursor-pointer">
+                <label className="snx-btn px-2 py-1 text-xs cursor-pointer">
                   <Upload className="w-3.5 h-3.5" /> Hex 가져오기
                   <input type="file" accept=".txt,.log,.hex" onChange={handleImportHexFile} className="hidden" />
                 </label>
-                <button
-                  onClick={() => void refreshRecordings()}
-                  className="p-1 rounded border border-slate-700 hover:border-sky-500"
-                >
+                <button type="button" onClick={() => void refreshRecordings()} className="snx-btn p-1.5">
                   <RefreshCw className="w-3.5 h-3.5" />
                 </button>
               </div>
@@ -384,40 +369,48 @@ export const ProtocolStudioView: React.FC<ProtocolStudioViewProps> = ({ sessionI
                 <div
                   key={rec.id}
                   onClick={() => void loadRecording(rec.id)}
-                  className={`p-2 rounded border cursor-pointer transition ${
-                    selectedRecId === rec.id
-                      ? 'bg-sky-500/20 border-sky-500'
-                      : 'bg-slate-950/50 border-slate-800 hover:border-slate-700'
-                  }`}
+                  className="p-2.5 rounded-lg cursor-pointer snx-press"
+                  style={{
+                    background:
+                      selectedRecId === rec.id ? 'var(--bg-selected)' : 'var(--bg-subtle)',
+                    border:
+                      selectedRecId === rec.id
+                        ? '1px solid var(--border-strong)'
+                        : '1px solid var(--border-subtle)',
+                  }}
                 >
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-medium truncate">{rec.name}</span>
                     <button
+                      type="button"
                       onClick={(e) => {
                         e.stopPropagation();
                         void api.deleteRecording(rec.id).then(refreshRecordings);
                       }}
-                      className="text-slate-500 hover:text-rose-400"
+                      className="snx-press hover:text-rose-400"
+                      style={{ color: 'var(--text-muted)' }}
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
                   </div>
-                  <div className="flex items-center justify-between text-[11px] text-slate-400 mt-1">
+                  <div className="flex items-center justify-between text-[11px] mt-1" style={{ color: 'var(--text-muted)' }}>
                     <span>
                       {rec.isGroup ? '그룹 녹화' : '단일'} · {rec.packetCount} pkts
                     </span>
-                    <div className="flex gap-1.5">
+                    <div className="flex gap-2">
                       <a
                         href={`/api/recordings/${encodeURIComponent(rec.id)}/export?format=csv`}
                         onClick={(e) => e.stopPropagation()}
-                        className="text-sky-400 hover:underline flex items-center gap-0.5"
+                        className="hover:underline flex items-center gap-0.5"
+                        style={{ color: 'var(--accent-signal)' }}
                       >
                         <Download className="w-3 h-3" /> CSV
                       </a>
                       <a
                         href={`/api/recordings/${encodeURIComponent(rec.id)}/export?format=jsonl`}
                         onClick={(e) => e.stopPropagation()}
-                        className="text-sky-400 hover:underline"
+                        className="hover:underline"
+                        style={{ color: 'var(--accent-signal)' }}
                       >
                         JSONL
                       </a>
@@ -426,7 +419,7 @@ export const ProtocolStudioView: React.FC<ProtocolStudioViewProps> = ({ sessionI
                 </div>
               ))}
               {recordings.length === 0 && (
-                <div className="text-slate-500 text-center py-8">
+                <div className="text-center py-10" style={{ color: 'var(--text-muted)' }}>
                   저장된 녹화가 없습니다. 상단 '그룹 녹화' 또는 포트별 녹화 버튼을 눌러 저장하세요.
                 </div>
               )}
@@ -434,13 +427,13 @@ export const ProtocolStudioView: React.FC<ProtocolStudioViewProps> = ({ sessionI
           </div>
 
           {/* Reparse & Replay Viewer (8 cols) */}
-          <div className={`lg:col-span-8 flex flex-col min-h-0 rounded-lg border p-3 gap-2 text-xs ${surface}`}>
+          <div className="snx-panel lg:col-span-8 flex flex-col min-h-0 rounded-xl p-3.5 gap-2.5 text-xs">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-2">
                 <select
                   value={reparseProtoId}
                   onChange={(e) => setReparseProtoId(e.target.value)}
-                  className={`px-2 py-1 rounded border ${inputCls}`}
+                  className="snx-input px-2 py-1 rounded-lg"
                 >
                   {protocols.map((p) => (
                     <option key={p.id} value={p.id}>
@@ -449,25 +442,27 @@ export const ProtocolStudioView: React.FC<ProtocolStudioViewProps> = ({ sessionI
                   ))}
                 </select>
                 <button
+                  type="button"
                   onClick={() => void handleReparse()}
                   disabled={!selectedRecId}
-                  className="px-2.5 py-1 rounded bg-violet-600 hover:bg-violet-500 text-white disabled:opacity-40"
+                  className="snx-btn-primary px-3 py-1 text-xs"
                 >
                   선택 프로토콜로 사후 재파싱
                 </button>
-                {recStatus && <span className="text-emerald-300">{recStatus}</span>}
+                {recStatus && <span className="text-emerald-400">{recStatus}</span>}
               </div>
 
               {replayPackets.length > 0 && (
                 <div className="flex items-center gap-2">
                   <button
+                    type="button"
                     onClick={() => {
                       if (!replayPlaying && replayIndex >= replayPackets.length) {
                         setReplayIndex(1);
                       }
                       setReplayPlaying((v) => !v);
                     }}
-                    className="flex items-center gap-1 px-2.5 py-1 rounded bg-sky-600 text-white"
+                    className="snx-btn-primary px-3 py-1 text-xs"
                   >
                     {replayPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
                     {replayPlaying ? '일시정지' : '타임라인 리플레이'}
@@ -475,14 +470,14 @@ export const ProtocolStudioView: React.FC<ProtocolStudioViewProps> = ({ sessionI
                   <select
                     value={replaySpeed}
                     onChange={(e) => setReplaySpeed(Number(e.target.value))}
-                    className={`px-2 py-1 rounded border ${inputCls}`}
+                    className="snx-input px-2 py-1 rounded-lg"
                   >
                     <option value={1}>1x</option>
                     <option value={2}>2x</option>
                     <option value={5}>5x</option>
                     <option value={10}>10x</option>
                   </select>
-                  <span className="mono text-slate-400">
+                  <span className="mono" style={{ color: 'var(--text-muted)' }}>
                     {replayIndex} / {replayPackets.length}
                   </span>
                 </div>

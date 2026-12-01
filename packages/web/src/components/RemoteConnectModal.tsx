@@ -2,14 +2,12 @@ import React, { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
 import { Check, Copy, Globe, Terminal, X } from 'lucide-react';
 import { api } from '../api/client';
-import { useNexusStore } from '../store/useNexusStore';
 
 interface RemoteConnectModalProps {
   onClose: () => void;
 }
 
 export const RemoteConnectModal: React.FC<RemoteConnectModalProps> = ({ onClose }) => {
-  const darkTheme = useNexusStore((s) => s.darkTheme);
   const [lanUrls, setLanUrls] = useState<Array<{ iface: string; address: string; url: string }>>([]);
   const [selectedUrl, setSelectedUrl] = useState<string>(window.location.origin);
   const [qrSvg, setQrSvg] = useState<string>('');
@@ -29,8 +27,8 @@ export const RemoteConnectModal: React.FC<RemoteConnectModalProps> = ({ onClose 
     void QRCode.toString(selectedUrl, {
       type: 'svg',
       margin: 1,
-      width: 150,
-      color: { dark: '#0f172a', light: '#ffffff' },
+      width: 146,
+      color: { dark: '#111113', light: '#ffffff' },
     }).then(setQrSvg);
   }, [selectedUrl]);
 
@@ -54,81 +52,123 @@ export const RemoteConnectModal: React.FC<RemoteConnectModalProps> = ({ onClose 
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/65 flex items-center justify-center p-4">
+    <div
+      className="snx-modal-scrim fixed inset-0 z-50 flex items-center justify-center p-4"
+      onClick={onClose}
+    >
       <div
-        className={`w-full max-w-xl rounded-xl border p-5 shadow-2xl space-y-4 ${
-          darkTheme ? 'bg-slate-900 border-slate-700 text-slate-100' : 'bg-white border-slate-300 text-slate-900'
-        }`}
+        className="snx-modal-card w-full max-w-xl rounded-2xl p-5 space-y-4"
+        onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between">
-          <h2 className="text-sm font-semibold flex items-center gap-2">
-            <Globe className="w-4 h-4 text-sky-400" /> 원격 웹 접속 & VS Code AI 에이전트(MCP) 연결
+          <h2 className="text-sm snx-heading flex items-center gap-2">
+            <Globe className="w-4 h-4" style={{ color: 'var(--accent-signal)' }} />
+            <span>원격 웹 접속 & VS Code AI 에이전트(MCP) 연결</span>
           </h2>
-          <button onClick={onClose} className="p-1 rounded hover:bg-slate-800 text-slate-400">
-            <X className="w-4 h-4" />
+          <button type="button" onClick={onClose} className="snx-btn p-1">
+            <X className="w-3.5 h-3.5" />
           </button>
         </div>
 
         {/* LAN URLs + QR */}
         <div className="grid grid-cols-1 sm:grid-cols-12 gap-4 items-center">
-          <div className="sm:col-span-7 space-y-2 text-xs">
-            <div className="text-slate-400">
-              같은 공유기 / 사내망 / VPN의 PC·태블릿·스마트폰에서 로그인 없이 아래 주소로 즉시 접속할 수 있습니다:
+          <div className="sm:col-span-7 space-y-2.5 text-xs">
+            <div style={{ color: 'var(--text-secondary)' }}>
+              같은 네트워크 · 사내망 · VPN 내 어떤 기기에서도 로그인 없이 아래 주소로 즉시 접속할 수 있습니다.
             </div>
             <div className="space-y-1.5">
               {lanUrls.length === 0 && (
-                <div className="p-2 rounded border border-slate-700 mono">{window.location.origin}</div>
-              )}
-              {lanUrls.map((l) => (
                 <div
-                  key={l.url}
-                  onClick={() => setSelectedUrl(l.url)}
-                  className={`flex items-center justify-between px-2.5 py-1.5 rounded border cursor-pointer ${
-                    selectedUrl === l.url
-                      ? 'border-sky-500 bg-sky-500/15'
-                      : 'border-slate-700 bg-slate-950/50'
-                  }`}
+                  className="p-2.5 rounded-lg mono"
+                  style={{
+                    background: 'var(--bg-subtle)',
+                    border: '1px solid var(--border-subtle)',
+                  }}
                 >
-                  <div>
-                    <div className="mono font-semibold text-sky-400">{l.url}</div>
-                    <div className="text-[10px] text-slate-500">{l.iface}</div>
-                  </div>
-                  <button
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      void copyText(l.url, l.url);
-                    }}
-                    className="p-1 rounded hover:bg-slate-800 text-slate-300"
-                    title="주소 복사"
-                  >
-                    {copiedKey === l.url ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
-                  </button>
+                  {window.location.origin}
                 </div>
-              ))}
+              )}
+              {lanUrls.map((l) => {
+                const active = selectedUrl === l.url;
+                return (
+                  <div
+                    key={l.url}
+                    onClick={() => setSelectedUrl(l.url)}
+                    className="flex items-center justify-between px-3 py-2 rounded-lg cursor-pointer snx-press"
+                    style={{
+                      background: active ? 'var(--bg-selected)' : 'var(--bg-subtle)',
+                      border: active
+                        ? '1px solid var(--border-strong)'
+                        : '1px solid var(--border-subtle)',
+                    }}
+                  >
+                    <div>
+                      <div className="mono font-semibold">{l.url}</div>
+                      <div className="text-[10.5px]" style={{ color: 'var(--text-muted)' }}>
+                        {l.iface}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void copyText(l.url, l.url);
+                      }}
+                      className="snx-btn p-1.5"
+                      title="주소 복사"
+                    >
+                      {copiedKey === l.url ? (
+                        <Check className="w-3.5 h-3.5 text-emerald-500" />
+                      ) : (
+                        <Copy className="w-3.5 h-3.5" />
+                      )}
+                    </button>
+                  </div>
+                );
+              })}
             </div>
           </div>
 
-          <div className="sm:col-span-5 flex flex-col items-center justify-center p-3 rounded-lg bg-white">
+          <div
+            className="sm:col-span-5 flex flex-col items-center justify-center p-3 rounded-xl bg-white"
+            style={{ border: '1px solid var(--border-subtle)' }}
+          >
             <div dangerouslySetInnerHTML={{ __html: qrSvg }} />
-            <span className="text-[10px] text-slate-600 mt-1 mono">모바일 원격 스캔</span>
+            <span className="text-[10px] text-zinc-500 mt-1 mono">모바일 · 태블릿 스캔</span>
           </div>
         </div>
 
         {/* VS Code MCP Config */}
-        <div className="space-y-1.5 text-xs border-t border-slate-800 pt-3">
+        <div
+          className="space-y-2 text-xs pt-3.5"
+          style={{ borderTop: '1px solid var(--border-subtle)' }}
+        >
           <div className="flex items-center justify-between">
-            <span className="font-semibold flex items-center gap-1.5 text-slate-300">
-              <Terminal className="w-3.5 h-3.5 text-emerald-400" /> VS Code / Cursor / Cline MCP 설정 (`.vscode/mcp.json`)
+            <span className="font-semibold flex items-center gap-1.5">
+              <Terminal className="w-3.5 h-3.5 text-emerald-500" />
+              <span>VS Code / Cursor / Cline MCP 설정 (`.vscode/mcp.json`)</span>
             </span>
             <button
+              type="button"
               onClick={() => void copyText('mcp', mcpSnippet)}
-              className="flex items-center gap-1 px-2 py-1 rounded border border-slate-700 hover:border-sky-500 text-slate-300"
+              className="snx-btn px-2 py-1 text-[11px]"
             >
-              {copiedKey === 'mcp' ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
-              복사
+              {copiedKey === 'mcp' ? (
+                <Check className="w-3 h-3 text-emerald-500" />
+              ) : (
+                <Copy className="w-3 h-3" />
+              )}
+              <span>{copiedKey === 'mcp' ? '복사됨' : '복사'}</span>
             </button>
           </div>
-          <pre className="p-2.5 rounded bg-slate-950 border border-slate-800 mono text-[11px] text-emerald-300 overflow-x-auto">
+          <pre
+            className="p-3 rounded-lg mono text-[11px] overflow-x-auto"
+            style={{
+              background: 'var(--bg-subtle)',
+              border: '1px solid var(--border-subtle)',
+              color: 'var(--text-primary)',
+            }}
+          >
             {mcpSnippet}
           </pre>
         </div>
