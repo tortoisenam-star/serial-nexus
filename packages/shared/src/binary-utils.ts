@@ -1,4 +1,10 @@
-import type { ChecksumAlgo, NumericDataType, WordOrder } from './types.js';
+import type {
+  ChecksumAlgo,
+  ChecksumModifiers,
+  ExtendedChecksumAlgo,
+  NumericDataType,
+  WordOrder,
+} from './types.js';
 
 export function bytesToHex(bytes: Uint8Array, separator = ' '): string {
   const parts: string[] = [];
@@ -184,6 +190,108 @@ export function appendChecksum(algo: ChecksumAlgo, data: Uint8Array): Uint8Array
   out.set(data, 0);
   out.set(cs, data.length);
   return out;
+}
+
+export function crc16Custom(
+  data: Uint8Array,
+  poly = 0xa001,
+  init = 0xffff,
+  xorOut = 0x0000,
+  reflected = true
+): number {
+  let crc = init & 0xffff;
+  for (let i = 0; i < data.length; i++) {
+    if (reflected) {
+      crc ^= data[i];
+      for (let bit = 0; bit < 8; bit++) {
+        if ((crc & 1) !== 0) {
+          crc = (crc >>> 1) ^ (poly & 0xffff);
+        } else {
+          crc >>>= 1;
+        }
+      }
+    } else {
+      crc ^= (data[i] << 8) & 0xffff;
+      for (let bit = 0; bit < 8; bit++) {
+        if ((crc & 0x8000) !== 0) {
+          crc = ((crc << 1) ^ (poly & 0xffff)) & 0xffff;
+        } else {
+          crc = (crc << 1) & 0xffff;
+        }
+      }
+    }
+  }
+  return (crc ^ (xorOut & 0xffff)) & 0xffff;
+}
+
+export function computeModifiedChecksum(
+  algo: ExtendedChecksumAlgo,
+  data: Uint8Array,
+  modifiers?: ChecksumModifiers
+): Uint8Array {
+  if (algo === 'crc16_custom') {
+    const c = crc16Custom(
+      data,
+      modifiers?.customPoly ?? 0xa001,
+      modifiers?.customInit ?? 0xffff,
+      modifiers?.xorOut ?? 0x0000
+    );
+    const inverted = modifiers?.invert ? ~c & 0xffff : c;
+    const adjusted =
+      typeof modifiers?.addOffset === 'number'
+        ? (inverted + modifiers.addOffset) & 0xffff
+        : inverted;
+    return modifiers?.littleEndian !== false
+      ? new Uint8Array([adjusted & 0xff, (adjusted >>> 8) & 0xff])
+      : new Uint8Array([(adjusted >>> 8) & 0xff, adjusted & 0xff]);
+  }
+
+  const base = computeChecksum(algo, data);
+  if (base.length === 0 || !modifiers) return base;
+
+  const hasValueTransform =
+    Boolean(modifiers.invert) ||
+    (typeof modifiers.xorOut === 'number' && modifiers.xorOut !== 0) ||
+    (typeof modifiers.addOffset === 'number' && modifiers.addOffset !== 0) ||
+    typeof modifiers.littleEndian === 'boolean';
+
+  if (!hasValueTransform) return base;
+
+  const mask = base.length === 1 ? 0xff : 0xffff;
+  const nativeLittleEndian =
+    algo === 'crc16_modbus' || algo === 'sum16_le';
+
+  let numericValue =
+    base.length === 1
+      ? base[0]
+      : nativeLittleEndian
+        ? base[0] | (base[1] << 8)
+        : (base[0] << 8) | base[1];
+
+  if (modifiers.invert) numericValue = ~numericValue & mask;
+  if (typeof modifiers.xorOut === 'number') {
+    numericValue = (numericValue ^ modifiers.xorOut) & mask;
+  }
+  if (typeof modifiers.addOffset === 'number') {
+    numericValue = (numericValue + modifiers.addOffset) & mask;
+  }
+
+  if (base.length === 1) {
+    return new Uint8Array([numericValue & 0xff]);
+  }
+
+  const outputLe =
+    typeof modifiers.littleEndian === 'boolean'
+      ? modifiers.littleEndian
+      : nativeLittleEndian;
+  return outputLe
+    ? new Uint8Array([numericValue & 0xff, (numericValue >>> 8) & 0xff])
+    : new Uint8Array([(numericValue >>> 8) & 0xff, numericValue & 0xff]);
+}
+
+export function extendedChecksumByteLength(algo: ExtendedChecksumAlgo): number {
+  if (algo === 'crc16_custom') return 2;
+  return checksumByteLength(algo);
 }
 
 export function checksumByteLength(algo: ChecksumAlgo): number {

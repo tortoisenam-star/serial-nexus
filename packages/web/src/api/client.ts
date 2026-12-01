@@ -1,8 +1,11 @@
 import type {
   ChecksumAlgo,
+  CStructExtractResult,
+  DeclarativeProtocolSpec,
   PacketRecord,
   ProtocolPluginSummary,
   RecordingInfo,
+  ReverseEngineerResponse,
   SequenceRunResult,
   SequenceStep,
   SerialPortInfo,
@@ -126,6 +129,48 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
+
+  reverseEngineer: (body: {
+    hexSamples?: string[];
+    sessionId?: string;
+    limit?: number;
+    baselineHex?: string;
+    currentHex?: string;
+    protocolId?: string;
+    protocolName?: string;
+  }) =>
+    req<ReverseEngineerResponse>('/api/protocols/reverse-engineer', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
+  parseC: (body: { code: string; protocolId?: string; protocolName?: string }) =>
+    req<CStructExtractResult>('/api/protocols/parse-c', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
+  exportSpec: (body: {
+    sourceCode?: string;
+    format?: 'yaml' | 'json';
+    spec?: DeclarativeProtocolSpec;
+    protocolId?: string;
+    docFormat: 'markdown' | 'csv';
+  }) =>
+    req<{ filename: string; mimeType: string; content: string }>('/api/protocols/export-spec', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
+  convertSpec: (body: {
+    sourceCode?: string;
+    format?: 'yaml' | 'json';
+    spec?: DeclarativeProtocolSpec;
+  }) =>
+    req<{ spec?: DeclarativeProtocolSpec; yaml?: string; json?: string }>(
+      '/api/protocols/spec-convert',
+      { method: 'POST', body: JSON.stringify(body) }
+    ),
 
   listRecordings: () =>
     req<{ recordings: RecordingInfo[]; activeGroupRecording: RecordingInfo | null }>(

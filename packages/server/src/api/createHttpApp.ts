@@ -8,6 +8,7 @@ import { WebSocketServer, WebSocket } from 'ws';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import type {
   ChecksumAlgo,
+  DeclarativeProtocolSpec,
   PacketRecord,
   SequenceStep,
   SerialSessionSnapshot,
@@ -17,6 +18,15 @@ import type {
   WorkspaceUiState,
 } from '@serial-nexus/shared';
 import { createSerialNexusMcpServer } from '../mcp/createMcpServer.js';
+import {
+  parseDeclarativeYamlOrJson,
+  serializeDeclarativeToYaml,
+} from '../protocols/DeclarativeProtocolCompiler.js';
+import {
+  analyzePacketCorpus,
+  generateProtocolSpecDocument,
+  parseCFirmwareSnippet,
+} from '../protocols/ReverseEngineerEngine.js';
 import type { SessionManager } from '../sessions/SessionManager.js';
 import { SequenceRunner } from '../sessions/SequenceRunner.js';
 
@@ -301,6 +311,109 @@ export function createHttpServer(
     try {
       const { fileName, sourceCode } = req.body as { fileName: string; sourceCode: string };
       res.json(await manager.registry.savePluginFile(fileName, sourceCode));
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.post('/api/protocols/reverse-engineer', (req, res) => {
+    try {
+      const { hexSamples, sessionId, limit, baselineHex, currentHex, protocolId, protocolName } =
+        (req.body || {}) as {
+          hexSamples?: string[];
+          sessionId?: string;
+          limit?: number;
+          baselineHex?: string;
+          currentHex?: string;
+          protocolId?: string;
+          protocolName?: string;
+        };
+      let samples = Array.isArray(hexSamples) ? hexSamples : [];
+      if (samples.length === 0 && sessionId) {
+        const s = manager.getSession(sessionId);
+        if (s) {
+          samples = s.getPackets({ limit: limit ?? 60 }).map((p) => p.rawHex);
+        }
+      }
+      res.json(
+        analyzePacketCorpus({
+          hexSamples: samples,
+          baselineHex,
+          currentHex,
+          protocolId,
+          protocolName,
+        })
+      );
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.post('/api/protocols/parse-c', (req, res) => {
+    try {
+      const { code, protocolId, protocolName } = (req.body || {}) as {
+        code: string;
+        protocolId?: string;
+        protocolName?: string;
+      };
+      if (!code || typeof code !== 'string') {
+        res.status(400).json({ error: 'code string is required' });
+        return;
+      }
+      res.json(parseCFirmwareSnippet(code, protocolId, protocolName));
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.post('/api/protocols/export-spec', (req, res) => {
+    try {
+      const { sourceCode, format, spec, protocolId, docFormat } = (req.body || {}) as {
+        sourceCode?: string;
+        format?: 'yaml' | 'json';
+        spec?: DeclarativeProtocolSpec;
+        protocolId?: string;
+        docFormat?: 'markdown' | 'csv';
+      };
+      let resolvedSpec: DeclarativeProtocolSpec | undefined = spec;
+      if (!resolvedSpec && sourceCode) {
+        resolvedSpec = parseDeclarativeYamlOrJson(sourceCode, format ?? 'yaml');
+      } else if (!resolvedSpec && protocolId) {
+        const pluginWithSrc = manager.registry.getPluginWithSource(protocolId);
+        if (pluginWithSrc?.sourceCode) {
+          const fmt =
+            pluginWithSrc.summary.sourceType === 'declarative-json' ? 'json' : 'yaml';
+          resolvedSpec = parseDeclarativeYamlOrJson(pluginWithSrc.sourceCode, fmt);
+        }
+      }
+      if (!resolvedSpec) {
+        res.status(400).json({ error: 'Provide sourceCode, spec, or a declarative protocolId' });
+        return;
+      }
+      res.json(generateProtocolSpecDocument(resolvedSpec, docFormat ?? 'markdown'));
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.post('/api/protocols/spec-convert', (req, res) => {
+    try {
+      const { sourceCode, format, spec } = (req.body || {}) as {
+        sourceCode?: string;
+        format?: 'yaml' | 'json';
+        spec?: DeclarativeProtocolSpec;
+      };
+      if (sourceCode) {
+        const parsed = parseDeclarativeYamlOrJson(sourceCode, format ?? 'yaml');
+        res.json({ spec: parsed });
+        return;
+      }
+      if (spec) {
+        const yaml = serializeDeclarativeToYaml(spec);
+        res.json({ yaml, json: JSON.stringify(spec, null, 2) });
+        return;
+      }
+      res.status(400).json({ error: 'Provide sourceCode or spec' });
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
     }

@@ -28,13 +28,17 @@
   - **Slave HIL 에뮬레이터 & 결함 주입**: `Sine`/`Ramp`/`Toggle` 파형 생성 + `다음 N회 무응답(Timeout)`·`CRC 고의 오염`·`응답 지연` 주입으로 MCU 페일세이프 검증
   - **펌웨어 `printf` 디버그 로그 연동**: `[STATE]`/`[ERR]` 자동 북마크 및 `key=value` 변수를 추출해 바이너리 센서/모드버스 값과 **하나의 Canvas 차트**에서 동시 비교
   - **크로스포트 시퀀스 검증기**: `송신 → 대기 → 타 포트 레지스터/패킷 판정(Pass/Fail)` 자동화
-- **투트랙(2-Track) 확장 프로토콜 파서 엔진**
-  - 코드 없이 작성하는 **선언형 YAML/JSON 스키마** + 복잡한 가변/상태 기반 패킷용 **TypeScript(`.protocol.ts`) 핫리로드 플러그인**
+- **투트랙(2-Track) 확장 프로토콜 파서 & 하이브리드 역공학 워크벤치**
+  - 코드 없이 작성하는 **선언형 YAML/JSON 스키마** (`variants` 기반 **동일 포트 다중 프레임 분기**, 비트필드, **변형 체크섬 `~invert`/`^xorOut`/`+addOffset`/`crc16_custom`**) + **TypeScript(`.protocol.ts`) 핫리로드 플러그인**
+  - **웹 비주얼 빌더 (`Byte Slicer`)**: 마우스 드래그로 Hex 바이트 구간을 슬라이싱해 필드·비트마스크를 생성하고 YAML과 양방향 동기화
+  - **리버스 엔지니어링 랩 & C 펌웨어 추출기**: 미확인 패킷 자동 클러스터링·엔트로피 히트맵·체크섬 솔버·**Baseline 스냅샷 비교(`XOR`/`Δ`)**·C `struct`/`tx_buf[]` 스니펫 자동 변환 및 **Markdown(`.md`)/Excel CSV 명세서 원클릭 내보내기**
   - 기본 내장 5종: `Modbus RTU`, `Modbus ASCII`, `STX/ETX Binary`, `Line ASCII & FW Log`, `Raw Silence-Gap`
   - **웹 프로토콜 스튜디오**에서 실시간 패킷을 불러와 즉시 파싱 테스트 후 저장·핫리로드 및 **SQLite 녹화본 사후 재파싱(`Re-parse`)**
+
+![리버스 엔지니어링 랩 & C 펌웨어 추출기](docs/images/09-reverse-engineering-lab.png)
 - **원격 웹 모니터링 & VS Code AI 에이전트(MCP) 전권 연동**
   - `0.0.0.0:4580` 바인딩으로 동일 네트워크/VPN 내 PC·태블릿·모바일에서 **로그인 없이 즉시 접속** (접속 IP 및 SVG QR 코드 제공)
-  - 29종 MCP 도구 내장(Streamable HTTP `/mcp` + `stdio` 브릿지): AI 에이전트가 포트 제어, 패킷 송신, 파서 생성/검증/핫리로드, 다중 포트 인과관계 분석까지 자율 수행
+  - **32종 MCP 도구** 내장(Streamable HTTP `/mcp` + `stdio` 브릿지) 및 AI 스킬(`.agent/skills/reverse-engineer-protocol/SKILL.md`): AI 에이전트가 포트 제어, 패킷 역공학/C 구조체 추출, 파서 생성/검증/핫리로드, 명세서 생성, 다중 포트 인과관계 분석까지 자율 수행
 
 ---
 
@@ -104,8 +108,8 @@ start.bat
 | **[01. 설치, 실행 및 물리 COM / 원격 웹 연결](docs/01-getting-started.md)** | 클린 PC 설치(`setup.bat`), 물리 COM 포트·커스텀 보드레이트·`RTS`/`DTR`·자동 재연결, 가상 `SIM://` 포트 6종, 사내망/모바일 원격 웹 접속 |
 | **[02. 웹 엔지니어링 워크벤치 상세 매뉴얼](docs/02-workbench-user-guide.md)** | 통합 뷰 & 2/4분할 레이아웃, 워치 테이블(16비트 펼침·Write·CSV 맵), 패킷 인스펙터(`T0` 스톱워치·양방향 바이트 하이라이터), 트렌드 차트, SQLite 녹화·리플레이 |
 | **[03. 임베디드 멀티-UART 동작성 테스트 & HIL 가이드](docs/03-embedded-hil-and-debugging.md)** | 버스 감청 vs 대역 모사(HIL), `Sine`/`Ramp` 파형 생성, 타임아웃/CRC 결함 주입, FW `printf` 로그 변수 추출, 크로스포트 시퀀스 자동 검증기 |
-| **[04. 커스텀 프로토콜 파서 개발 가이드 (YAML & TS)](docs/04-custom-protocol-guide.md)** | 프레이밍 전략 선택, 선언형 YAML 스키마 전체 레퍼런스(체크섬 10종·비트필드·엔디안), TypeScript 핫리로드 플러그인 작성법, 웹 스튜디오 & 사후 재파싱 |
-| **[05. VS Code AI 에이전트 연동 & MCP 활용 가이드](docs/05-vscode-ai-mcp-guide.md)** | VS Code/Cursor/Cline/Antigravity 연결 설정, 29종 MCP 도구 레퍼런스, C 헤더 기반 파서 자동 생성·다중 UART 타이밍 버그 진단 프롬프트 레시피 |
+| **[04. 커스텀 프로토콜 파서 · 역공학 가이드](docs/04-custom-protocol-guide.md)** | 프레이밍 전략, Multi-Variant YAML & 변형 체크섬(`~invert`/`^xorOut`/`crc16_custom`), 비주얼 바이트 슬라이서, C 구조체 추출 · Baseline Diff · Markdown/CSV 명세 내보내기 |
+| **[05. VS Code AI 에이전트 연동 & MCP 활용 가이드](docs/05-vscode-ai-mcp-guide.md)** | VS Code/Cursor/Cline/Antigravity 연결 설정, 32종 MCP 도구 레퍼런스, C 헤더 + 라이브 캡처 기반 프로토콜 역공학 스킬 워크플로우 |
 
 ---
 

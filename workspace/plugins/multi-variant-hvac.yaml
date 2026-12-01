@@ -1,0 +1,162 @@
+id: multi-variant-hvac
+name: Multi-Variant HVAC Telemetry (YAML)
+version: 1.0.0
+description: Same-port multi-variant protocol distinguishing CMD 0x10 Poll Request, 0x90 Sensor Telemetry, and 0x91 Bitfield Alarms with inverted XOR8 checksum (~XOR8).
+framing:
+  mode: header-length
+  headerBytes: [170, 85]
+  lengthOffset: 3
+  lengthBytes: 1
+  totalLengthOffset: 5
+  maxFrameSize: 128
+minLength: 6
+checksum:
+  algo: xor8
+  startOffset: 2
+  endOffsetFromEnd: 1
+  checksumOffsetFromEnd: 1
+  modifiers:
+    invert: true
+variants:
+  - id: poll-request
+    label: Poll Request (CMD 0x10)
+    role: master_req
+    match:
+      offset: 2
+      equals: 16
+    summaryTemplate: "HVAC Poll -> Unit #{unit_id} Mask=0x{reg_mask}"
+    fields:
+      - key: sof
+        label: SOF Header
+        offset: 0
+        type: hex
+        length: 2
+        colorRole: header
+        watchable: false
+      - key: cmd
+        label: Command
+        offset: 2
+        type: uint8
+        colorRole: command
+        watchable: false
+      - key: len
+        label: Length
+        offset: 3
+        type: uint8
+        colorRole: length
+        watchable: false
+      - key: unit_id
+        label: Unit ID
+        offset: 4
+        type: uint8
+        colorRole: address
+        watchable: false
+      - key: reg_mask
+        label: Register Mask
+        offset: 5
+        type: hex
+        length: 1
+        colorRole: payload
+        watchable: false
+  - id: sensor-telemetry
+    label: Sensor Telemetry (CMD 0x90)
+    role: slave_res
+    match:
+      offset: 2
+      equals: 144
+    summaryTemplate: "HVAC Telemetry: T={supply_temp}°C RH={humidity}%RPM={fan_rpm}"
+    fields:
+      - key: sof
+        label: SOF Header
+        offset: 0
+        type: hex
+        length: 2
+        colorRole: header
+        watchable: false
+      - key: cmd
+        label: Command
+        offset: 2
+        type: uint8
+        colorRole: command
+        watchable: false
+      - key: len
+        label: Length
+        offset: 3
+        type: uint8
+        colorRole: length
+        watchable: false
+      - key: supply_temp
+        label: Supply Temp
+        offset: 4
+        type: int16
+        endian: AB_CD
+        scale: 0.1
+        unit: "°C"
+        colorRole: payload
+        watchable: true
+      - key: humidity
+        label: Humidity
+        offset: 6
+        type: uint8
+        unit: "%"
+        colorRole: payload
+        watchable: true
+      - key: fan_rpm
+        label: Fan RPM
+        offset: 7
+        type: uint16
+        endian: AB_CD
+        unit: "rpm"
+        colorRole: payload
+        watchable: true
+  - id: fault-flags
+    label: Fault & Status Flags (CMD 0x91)
+    role: async_event
+    match:
+      offset: 2
+      equals: 145
+    summaryTemplate: "HVAC Status: Comp={compressor_on} Defrost={defrost_active} Code={fault_code}"
+    fields:
+      - key: sof
+        label: SOF Header
+        offset: 0
+        type: hex
+        length: 2
+        colorRole: header
+        watchable: false
+      - key: cmd
+        label: Command
+        offset: 2
+        type: uint8
+        colorRole: command
+        watchable: false
+      - key: len
+        label: Length
+        offset: 3
+        type: uint8
+        colorRole: length
+        watchable: false
+      - key: compressor_on
+        label: Compressor On
+        offset: 4
+        type: bitfield
+        length: 1
+        bitOffset: 0
+        bitLength: 1
+        colorRole: payload
+        watchable: true
+      - key: defrost_active
+        label: Defrost Active
+        offset: 4
+        type: bitfield
+        length: 1
+        bitOffset: 1
+        bitLength: 1
+        colorRole: payload
+        watchable: true
+      - key: fault_code
+        label: Fault Code
+        offset: 5
+        type: uint8
+        colorRole: error
+        watchable: true

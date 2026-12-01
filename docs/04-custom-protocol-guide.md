@@ -84,8 +84,38 @@ fields:
     watchable: true
 ```
 
-### 지원 체크섬 알고리즘 (`checksum.algo`)
-`none`, `crc16_modbus`, `crc16_ccitt`, `crc16_xmodem`, `crc8`, `lrc`, `xor8`, `sum8`, `twos_complement_8` (MCU 단골 2의 보수 합), `sum16_be`, `sum16_le`
+### 지원 체크섬 알고리즘 및 변형(`checksum.algo` & `modifiers`)
+- 기본 알고리즘: `none`, `crc16_modbus`, `crc16_ccitt`, `crc16_xmodem`, `crc16_custom`, `crc8`, `lrc`, `xor8`, `sum8`, `twos_complement_8` (MCU 단골 2의 보수 합), `sum16_be`, `sum16_le`
+- 실무 커스텀 변형(`modifiers`):
+  ```yaml
+  checksum:
+    algo: crc16_custom   # xor8 / crc16_ccitt 등에도 동일하게 적용
+    startOffset: 2
+    endOffsetFromEnd: 1
+    checksumOffsetFromEnd: 1
+    modifiers:
+      invert: true       # 비트 반전 (~CS)
+      xorOut: 0xA55A     # 최종 XOR 상수
+      addOffset: 1       # 합산 오프셋
+      littleEndian: true # 2바이트 체크섬 바이트 오더 강제
+      customPoly: 0xA001 # crc16_custom 다항식
+      customInit: 0xFFFF # crc16_custom 초기값
+  ```
+
+### Multi-Variant 프레임 분기 (`variants`)
+하나의 COM 포트 안에 요청(`CMD 0x10`), 센서 응답(`CMD 0x90`), 상태 비트플래그(`CMD 0x91`) 등 구조가 서로 다른 패킷이 섞여 들어올 때는 [`workspace/plugins/multi-variant-hvac.yaml`](../workspace/plugins/multi-variant-hvac.yaml)처럼 `variants` 배열로 각 프레임을 선언합니다:
+
+```yaml
+variants:
+  - id: sensor-telemetry
+    label: Sensor Telemetry (CMD 0x90)
+    role: slave_res
+    match:
+      offset: 2
+      equals: 0x90       # offset, equals(단일 또는 배열), mask, exactLength, minLength, maxLength 지원
+    fields:
+      - { key: supply_temp, label: Supply Temp, offset: 4, type: int16, endian: AB_CD, scale: 0.1, unit: "°C" }
+```
 
 ---
 
@@ -140,10 +170,27 @@ export default defineProtocol({
 
 ---
 
-## 4. 웹 프로토콜 스튜디오 & 사후 재파싱 (`Re-parse`)
+## 4. 웹 비주얼 빌더 (`Byte Slicer`) & 하이브리드 리버스 엔지니어링 랩
 
-![웹 프로토콜 스튜디오 테스트 파싱](images/06-protocol-studio.png)
+문서가 없는 현장 커스텀 프로토콜을 빠르고 정확하게 해독할 수 있도록, 웹 **`프로토콜 스튜디오`**에 두 개의 시각적 도구가 내장되어 있습니다.
 
-1. **`프로토콜 스튜디오 · 녹화`** → **`실시간 캡처 패킷 불러오기`**를 누르면 방금 수신된 Raw Hex가 테스트 벤치로 들어옵니다.
+### 4.1 비주얼 빌더 (`Byte Slicer`) & 원클릭 명세서 내보내기
+![웹 비주얼 빌더 Multi-Variant 바이트 슬라이서](images/06-protocol-studio.png)
+
+1. **마우스 드래그 Hex 바이트 슬라이서**: 샘플 Hex 리본 위에서 마우스를 드래그하면 선택한 바이트 구간이 즉시 새 필드(`uint8`/`uint16`/`uint32`/`hex`)로 추가되며 오른쪽 YAML 정의와 양방향 동기화됩니다.
+2. **Multi-Variant & Bitfield 8비트 매트릭스**: `Variant` 탭을 오가며 `match.offset`/`equals`를 편집하고, `bitfield` 선택 시 `b7..b0` 버튼 매트릭스로 비트 마스크를 직관적으로 설정할 수 있습니다.
+3. **공식 프로토콜 명세서 내보내기**: 완성한 파서는 상단 **`Markdown (.md)`** 또는 **`Excel CSV`** 버튼으로 한 번에 문서화해 저장소에 보관할 수 있습니다.
+
+### 4.2 리버스 엔지니어링 랩 (`Reverse Engineering Lab`)
+![리버스 엔지니어링 랩 클러스터·히트맵·C 구조체 추출기](images/09-reverse-engineering-lab.png)
+
+1. **자동 클러스터링 & 바이트 엔트로피 히트맵**: 수십 건의 미확인 Hex 프레임을 넣으면 `CMD` 바이트·길이별로 Variant를 자동 분류하고, 오프셋별 변화율(`Δ %`)과 추정 역할(`CONST`, `CMD-OR-ID`, `LENGTH`, `PAYLOAD`, `CHECKSUM`)을 색상 히트맵으로 보여줍니다.
+2. **표준 + 변형 체크섬 솔버**: 표준 CRC/XOR/LRC/SUM은 물론 `~invert`, 대수적 `^xorOut`, `+addOffset`, 엔디안 반전 후보를 일치율(`%`) 순으로 찾아내 **`빌더에 적용`** 버튼 하나로 적용합니다.
+3. **Baseline 스냅샷 비교 (`XOR`/`Δ`)**: 평상시 프레임을 `Baseline`으로 고정하고 스위치/센서 조작 후 프레임을 비교하면 **값이 바뀐 바이트만 노란색으로 강조**해 페이로드 위치를 즉시 특정할 수 있습니다.
+4. **C 펌웨어 `struct` / 패킹 스니펫 추출기**: 우측 패널에 펌웨어 `#define`, `struct __attribute__((packed))`, 비트필드, `tx_buf[i] = ...` 코드를 붙여넣으면 초안 YAML로 즉시 변환합니다.
+
+### 4.3 코드 편집기, 핫리로드 & SQLite 사후 재파싱 (`Re-parse`)
+
+1. **`YAML / TS 코드`** → **`실시간 캡처 패킷 불러오기`**를 누르면 방금 수신된 Raw Hex가 테스트 벤치로 들어옵니다.
 2. 스키마를 수정하면서 **`테스트 파싱`**으로 `VALID` 및 바이트 구간 분리 결과를 검증한 뒤 **`저장 & 핫리로드`**를 누릅니다.
-3. 이미 현장에서 떠둔 과거 로그가 있다면 **`SQLite 녹화 보관함 & 사후 재파싱 · 리플레이`** 탭에서 새 프로토콜을 선택하고 **`선택 프로토콜로 사후 재파싱`**을 눌러 기존 캡처 데이터를 즉시 새 파서로 재해독할 수 있습니다.
+3. 이미 현장에서 떠둔 과거 로그가 있다면 **`SQLite 녹화 · 리플레이`** 탭에서 새 프로토콜을 선택하고 **`선택 프로토콜로 사후 재파싱`**을 눌러 기존 캡처 데이터를 즉시 새 파서로 재해독할 수 있습니다.

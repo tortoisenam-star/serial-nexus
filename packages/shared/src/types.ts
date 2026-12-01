@@ -552,3 +552,151 @@ export interface TriggerAlertEvent {
   packetId?: string;
   alertSound: boolean;
 }
+
+export type ExtendedChecksumAlgo = ChecksumAlgo | 'crc16_custom';
+
+export interface ChecksumModifiers {
+  invert?: boolean;
+  xorOut?: number;
+  addOffset?: number;
+  littleEndian?: boolean;
+  customPoly?: number;
+  customInit?: number;
+}
+
+export interface DeclarativeChecksumSpec {
+  algo: ExtendedChecksumAlgo;
+  startOffset?: number;
+  endOffsetFromEnd?: number;
+  checksumOffsetFromEnd?: number;
+  modifiers?: ChecksumModifiers;
+}
+
+export interface DeclarativeFieldSpec {
+  key: string;
+  label: string;
+  offset: number;
+  type:
+    | 'uint8'
+    | 'int8'
+    | 'uint16'
+    | 'int16'
+    | 'uint32'
+    | 'int32'
+    | 'float32'
+    | 'bitfield'
+    | 'hex'
+    | 'ascii';
+  length?: number;
+  endian?: WordOrder;
+  bitOffset?: number;
+  bitLength?: number;
+  scale?: number;
+  offsetValue?: number;
+  unit?: string;
+  enumMap?: Record<string, string>;
+  colorRole?: ByteSpanColorRole;
+  watchable?: boolean;
+}
+
+export interface DeclarativeRoleMatch {
+  offset: number;
+  mask?: number;
+  masterValues?: number[];
+  slaveValues?: number[];
+}
+
+export interface DeclarativeVariantMatch {
+  offset?: number;
+  equals?: number | number[];
+  mask?: number;
+  minLength?: number;
+  maxLength?: number;
+  exactLength?: number;
+}
+
+export interface DeclarativeVariantSpec {
+  id: string;
+  label?: string;
+  role?: PacketRole;
+  minLength?: number;
+  match: DeclarativeVariantMatch;
+  checksum?: DeclarativeChecksumSpec;
+  fields: DeclarativeFieldSpec[];
+  summaryTemplate?: string;
+}
+
+export interface DeclarativeProtocolSpec {
+  id: string;
+  name: string;
+  version?: string;
+  description?: string;
+  framing: FramingConfig;
+  minLength?: number;
+  headerHex?: string;
+  checksum?: DeclarativeChecksumSpec;
+  roleMatch?: DeclarativeRoleMatch;
+  fields?: DeclarativeFieldSpec[];
+  variants?: DeclarativeVariantSpec[];
+  summaryTemplate?: string;
+}
+
+export interface ReverseEngineerByteStat {
+  offset: number;
+  uniqueCount: number;
+  min: number;
+  max: number;
+  mostCommon: number;
+  changeRate: number;
+  roleHint: 'const' | 'cmd-or-id' | 'length' | 'payload' | 'checksum';
+}
+
+export interface ReverseEngineerChecksumMatch {
+  algo: ExtendedChecksumAlgo;
+  startOffset: number;
+  endOffsetFromEnd: number;
+  checksumOffsetFromEnd: number;
+  byteLength: number;
+  matchCount: number;
+  totalCount: number;
+  confidence: number;
+  modifiers?: ChecksumModifiers;
+  label: string;
+}
+
+export interface ReverseEngineerCluster {
+  key: string;
+  label: string;
+  sampleCount: number;
+  lengths: number[];
+  sampleHexes: string[];
+  discriminators: Array<{ offset: number; value: number }>;
+  byteStats: ReverseEngineerByteStat[];
+  checksumCandidates: ReverseEngineerChecksumMatch[];
+  suggestedVariant: DeclarativeVariantSpec;
+}
+
+export interface ReverseEngineerDiffByte {
+  offset: number;
+  baseline: number;
+  current: number;
+  changed: boolean;
+  xorDelta: number;
+  numericDelta: number;
+}
+
+export interface ReverseEngineerResponse {
+  totalSamples: number;
+  clusters: ReverseEngineerCluster[];
+  draftProtocol: DeclarativeProtocolSpec;
+  draftYaml: string;
+  baselineDiff?: ReverseEngineerDiffByte[];
+}
+
+export interface CStructExtractResult {
+  protocolName: string;
+  notes: string[];
+  draftProtocol: DeclarativeProtocolSpec;
+  draftYaml: string;
+}
+

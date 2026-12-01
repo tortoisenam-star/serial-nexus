@@ -4,18 +4,27 @@ import {
   Database,
   Download,
   FlaskConical,
+  Layers,
   Pause,
   Play,
   RefreshCw,
   Save,
+  Sparkles,
   Trash2,
   Upload,
 } from 'lucide-react';
-import type { DecodedPacket, PacketRecord, RecordingInfo } from '@serial-nexus/shared';
+import type {
+  DeclarativeProtocolSpec,
+  DecodedPacket,
+  PacketRecord,
+  RecordingInfo,
+} from '@serial-nexus/shared';
 import { api } from '../../api/client';
 import { useNexusStore } from '../../store/useNexusStore';
 import { SegmentedControl } from '../ui/Primitives';
 import { PacketInspectorView } from './PacketInspectorView';
+import { ReverseEngineeringLabPanel } from './ReverseEngineeringLabPanel';
+import { VisualBuilderPanel } from './VisualBuilderPanel';
 
 const DEFAULT_YAML_TEMPLATE = `id: custom-sensor-v1
 name: Custom Sensor Protocol
@@ -57,21 +66,39 @@ interface ProtocolStudioViewProps {
   sessionId: string;
 }
 
+type StudioModeTab = 'visual' | 're-lab' | 'studio' | 'recordings';
+
 const STUDIO_MODE_OPTIONS = [
-  { id: 'studio', label: '프로토콜 파서 스튜디오 (YAML / TS 핫리로드)', icon: <Code2 className="w-3.5 h-3.5" /> },
-  { id: 'recordings', label: 'SQLite 녹화 보관함 & 사후 재파싱 · 리플레이', icon: <Database className="w-3.5 h-3.5" /> },
+  { id: 'visual', label: '비주얼 빌더 (Byte Slicer)', icon: <Layers className="w-3.5 h-3.5" /> },
+  { id: 're-lab', label: '리버스 엔지니어링 랩', icon: <Sparkles className="w-3.5 h-3.5" /> },
+  { id: 'studio', label: 'YAML / TS 코드', icon: <Code2 className="w-3.5 h-3.5" /> },
+  { id: 'recordings', label: 'SQLite 녹화 · 리플레이', icon: <Database className="w-3.5 h-3.5" /> },
 ];
+
+function triggerTextDownload(filename: string, mimeType: string, content: string) {
+  const blob = new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
 
 export const ProtocolStudioView: React.FC<ProtocolStudioViewProps> = ({ sessionId }) => {
   const protocols = useNexusStore((s) => s.protocols);
   const packets = useNexusStore((s) => s.packets);
 
-  const [modeTab, setModeTab] = useState<'studio' | 'recordings'>('studio');
+  const [modeTab, setModeTab] = useState<StudioModeTab>('visual');
 
   const [selectedProtoId, setSelectedProtoId] = useState<string>('stx-sensor-yaml');
   const [fileName, setFileName] = useState('custom-sensor-v1.yaml');
   const [format, setFormat] = useState<'yaml' | 'json' | 'ts'>('yaml');
   const [sourceCode, setSourceCode] = useState(DEFAULT_YAML_TEMPLATE);
+  const [visualSpec, setVisualSpec] = useState<DeclarativeProtocolSpec | null>(null);
+  const [visualParseError, setVisualParseError] = useState<string | null>(null);
   const [sampleHex, setSampleHex] = useState('02 10 81 06 02 FC 00 D6 01 01 BF 03');
   const [dryRunError, setDryRunError] = useState<string | null>(null);
   const [dryRunResults, setDryRunResults] = useState<Array<{ hex: string; decoded: DecodedPacket }>>([]);
@@ -103,6 +130,13 @@ export const ProtocolStudioView: React.FC<ProtocolStudioViewProps> = ({ sessionI
               ? 'json'
               : 'yaml'
         );
+        if (protoId === 'multi-variant-hvac') {
+          setSampleHex(
+            'AA 55 90 05 00 FA 37 05 DC 7E\nAA 55 10 02 01 FF 13\nAA 55 91 02 03 04 6B'
+          );
+        } else if (protoId === 'stx-sensor-yaml') {
+          setSampleHex('02 10 81 06 02 FC 00 D6 01 01 BF 03');
+        }
       }
     } catch {
       // Built-in without editable source
@@ -112,6 +146,89 @@ export const ProtocolStudioView: React.FC<ProtocolStudioViewProps> = ({ sessionI
   useEffect(() => {
     void loadPlugin('stx-sensor-yaml');
   }, []);
+
+  useEffect(() => {
+    if (format === 'ts') {
+      setVisualSpec(null);
+      setVisualParseError('TypeScript (.protocol.ts) 플러그인은 코드 에디터 탭에서 편집하세요.');
+      return;
+    }
+    const t = window.setTimeout(() => {
+      void api
+        .convertSpec({ sourceCode, format })
+        .then((res) => {
+          if (res.spec) {
+            setVisualSpec(res.spec);
+            setVisualParseError(null);
+          }
+        })
+        .catch((err) => {
+          setVisualParseError(err instanceof Error ? err.message : String(err));
+        });
+    }, 180);
+    return () => clearTimeout(t);
+  }, [sourceCode, format]);
+
+  const handleApplyVisualSpec = async (
+    nextSpec: DeclarativeProtocolSpec,
+    syncMessage?: string
+  ) => {
+    setVisualSpec(nextSpec);
+    setVisualParseError(null);
+    try {
+      const converted = await api.convertSpec({ spec: nextSpec });
+      if (format === 'json' && converted.json) {
+        setSourceCode(converted.json);
+      } else if (converted.yaml) {
+        setSourceCode(converted.yaml);
+        setFormat('yaml');
+      }
+      if (syncMessage) {
+        setSaveMsg(syncMessage);
+        setTimeout(() => setSaveMsg(null), 2200);
+      }
+    } catch (err) {
+      setDryRunError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleExportDoc = async (
+    docFormat: 'markdown' | 'csv',
+    explicitSpec?: DeclarativeProtocolSpec
+  ) => {
+    try {
+      const res = await api.exportSpec({
+        spec: explicitSpec,
+        sourceCode: explicitSpec ? undefined : sourceCode,
+        format: format === 'json' ? 'json' : 'yaml',
+        docFormat,
+      });
+      triggerTextDownload(res.filename, res.mimeType, res.content);
+      setSaveMsg(`${res.filename} 다운로드 완료`);
+      setTimeout(() => setSaveMsg(null), 2500);
+    } catch (err) {
+      setDryRunError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handlePushDraftToBuilder = (
+    yaml: string,
+    spec: DeclarativeProtocolSpec,
+    samples: string[],
+    targetMode: 'visual' | 'studio'
+  ) => {
+    setSourceCode(yaml);
+    setVisualSpec(spec);
+    setVisualParseError(null);
+    setFormat('yaml');
+    setFileName(`${spec.id || 're-draft'}.yaml`);
+    if (samples.length > 0) {
+      setSampleHex(samples.join('\n'));
+    }
+    setModeTab(targetMode);
+    setSaveMsg('리버스 엔지니어링 초안을 빌더로 가져왔습니다.');
+    setTimeout(() => setSaveMsg(null), 2500);
+  };
 
   const refreshRecordings = async () => {
     const res = await api.listRecordings();
@@ -212,12 +329,29 @@ export const ProtocolStudioView: React.FC<ProtocolStudioViewProps> = ({ sessionI
     <div className="flex flex-col h-full min-h-0 gap-2.5">
       {/* Header Switcher */}
       <div className="snx-panel rounded-xl px-3 py-1.5 flex flex-wrap items-center justify-between gap-2 shrink-0">
-        <SegmentedControl
-          options={STUDIO_MODE_OPTIONS}
-          value={modeTab}
-          onChange={(v) => setModeTab(v as 'studio' | 'recordings')}
-          size="xs"
-        />
+        <div className="flex flex-wrap items-center gap-2">
+          <SegmentedControl
+            options={STUDIO_MODE_OPTIONS}
+            value={modeTab}
+            onChange={(v) => setModeTab(v as StudioModeTab)}
+            size="xs"
+          />
+          {modeTab === 'visual' && (
+            <select
+              value={selectedProtoId}
+              onChange={(e) => void loadPlugin(e.target.value)}
+              className="snx-input px-2 py-1 rounded-lg text-xs"
+            >
+              {protocols
+                .filter((p) => p.editable && p.sourceType !== 'script-ts')
+                .map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+            </select>
+          )}
+        </div>
 
         {saveMsg && (
           <span className="text-xs px-2.5 py-1 rounded-md bg-emerald-500/15 text-emerald-400 border border-emerald-500/35">
@@ -226,7 +360,29 @@ export const ProtocolStudioView: React.FC<ProtocolStudioViewProps> = ({ sessionI
         )}
       </div>
 
-      {modeTab === 'studio' ? (
+      {modeTab === 'visual' ? (
+        <VisualBuilderPanel
+          spec={visualSpec}
+          parseError={visualParseError}
+          sampleHex={sampleHex}
+          onSampleHexChange={setSampleHex}
+          onApplySpec={handleApplyVisualSpec}
+          onDryRun={async () => {
+            await handleDryRun();
+            setModeTab('studio');
+          }}
+          onSaveHotReload={handleSaveHotReload}
+          onExportDoc={(docFmt) => handleExportDoc(docFmt)}
+          onLoadLiveSamples={loadLiveSamples}
+        />
+      ) : modeTab === 're-lab' ? (
+        <ReverseEngineeringLabPanel
+          sessionId={sessionId}
+          packets={packets}
+          onPushDraftToBuilder={handlePushDraftToBuilder}
+          onExportSpec={(spec, docFmt) => handleExportDoc(docFmt, spec)}
+        />
+      ) : modeTab === 'studio' ? (
         <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-2.5">
           {/* Editor (7 cols) */}
           <div className="snx-panel lg:col-span-7 flex flex-col min-h-0 rounded-xl p-3.5 gap-2.5 text-xs">

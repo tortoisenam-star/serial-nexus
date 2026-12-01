@@ -27,7 +27,7 @@ Serial Nexus는 **MCP(Model Context Protocol)** 서버를 내장하고 있어, V
 
 ---
 
-## 2. 제공 MCP 도구 전체 목록 (29종)
+## 2. 제공 MCP 도구 전체 목록 (32종)
 
 ### ① 포트 및 세션 제어 (8종)
 - `list_ports` : Windows 물리 COM 포트 및 가상 `SIM://` 포트 목록 조회
@@ -63,11 +63,20 @@ Serial Nexus는 **MCP(Model Context Protocol)** 서버를 내장하고 있어, V
 - **`analyze_multi_port_window`**: 특정 시점이나 북마크 전후의 모든 COM 포트 패킷을 병합하고 포트 간 시간차(`Cross-Port Δt`)를 추출해 보드 간 타이밍 버그 원인 진단
 - **`run_serial_sequence`**: 다단계 송신 → 대기 → 타 포트 레지스터/패킷 판정(Pass/Fail) HIL 자동 테스트 실행
 
+### ⑥ 하이브리드 프로토콜 역공학 & 문서 자동화 (3종)
+- **`reverse_engineer_packets`**: 세션 캡처 또는 Hex 샘플을 `CMD`/길이별 클러스터링, 바이트 엔트로피 히트맵, 변형 체크섬(`~invert`/`^xorOut`/`+addOffset`) 솔빙, `Baseline Diff` 및 Multi-Variant YAML 초안 생성
+- **`extract_c_protocol_hints`**: C/C++ `#define`, packed `struct`·비트필드, `tx_buf[]` 패킹 코드를 파싱해 YAML 초안 생성
+- **`generate_protocol_spec_doc`**: 검증된 프로토콜을 Markdown(`.md`) 테이블 또는 Excel 호환 UTF-8 BOM CSV 명세서로 자동 생성
+
+*(함께 제공되는 AI 에이전트 워크플로우 스킬: [`.agent/skills/reverse-engineer-protocol/SKILL.md`](../.agent/skills/reverse-engineer-protocol/SKILL.md))*
+
 ---
 
 ## 3. 실전 AI 프롬프트 활용 레시피
 
-1. **펌웨어 헤더 파일 기반 자동 세팅**:
+1. **문서 없는 커스텀 프로토콜 역공학 + 명세서 자동 생성**:
+   > *"펌웨어의 `uart_tx.c` 패킹 함수에서 `extract_c_protocol_hints`로 구조를 뽑은 뒤, `COM4`에서 50패킷을 `reverse_engineer_packets`로 분석해 변형 체크섬까지 확인하고, `test_protocol_parser`·`save_protocol_plugin` 적용 후 `generate_protocol_spec_doc`으로 Markdown 명세서를 `docs/`에 저장해줘."*
+2. **펌웨어 헤더 파일 기반 자동 세팅**:
    > *"지금 열려 있는 `protocol_def.h`의 패킷 구조체와 레지스터 테이블을 읽고, `test_protocol_parser`로 검증한 뒤 `apply_device_profile`로 `COM4` 세션에 파서·레지스터 맵·폴링 블록을 한 번에 등록해줘."*
 2. **이종 UART 채널 간 타이밍·무응답 버그 추적**:
    > *"방금 `get_bookmarks`에 잡힌 `OVERHEAT_DERATE` 북마크 시점 전후 2초 동안의 모든 포트 로그를 `analyze_multi_port_window`로 뽑아서, UART2 센서 이상 후 UART1 인버터 감속 명령까지 몇 ms가 걸렸는지 분석해줘."*

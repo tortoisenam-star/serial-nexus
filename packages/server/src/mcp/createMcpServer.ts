@@ -3,10 +3,17 @@ import { z } from 'zod';
 import {
   hexToBytes,
   type ChecksumAlgo,
+  type DeclarativeProtocolSpec,
   type PollBlock,
   type RegisterMapEntry,
   type SequenceStep,
 } from '@serial-nexus/shared';
+import { parseDeclarativeYamlOrJson } from '../protocols/DeclarativeProtocolCompiler.js';
+import {
+  analyzePacketCorpus,
+  generateProtocolSpecDocument,
+  parseCFirmwareSnippet,
+} from '../protocols/ReverseEngineerEngine.js';
 import type { SessionManager } from '../sessions/SessionManager.js';
 import { SequenceRunner } from '../sessions/SequenceRunner.js';
 
@@ -680,6 +687,89 @@ export function createSerialNexusMcpServer(manager: SessionManager): McpServer {
       },
     },
     async ({ steps }) => jsonResult(await seqRunner.run(steps as SequenceStep[]))
+  );
+
+  // ===== 6. Hybrid Reverse Engineering & Spec Generation Tools =====
+
+  mcp.registerTool(
+    'reverse_engineer_packets',
+    {
+      description:
+        'Analyze captured hex packets (either provided directly or pulled from an active session) to auto-cluster variants by CMD/length, compute per-byte entropy heatmaps, solve standard + modified checksums (~invert, ^xorOut, +offset, endianness), perform baseline diff, and synthesize a draft multi-variant YAML protocol.',
+      inputSchema: {
+        hexSamples: z.array(z.string()).optional(),
+        fromSessionId: z.string().optional(),
+        fromSessionLimit: z.number().int().optional().default(50),
+        baselineHex: z.string().optional(),
+        currentHex: z.string().optional(),
+        protocolId: z.string().optional(),
+        protocolName: z.string().optional(),
+      },
+    },
+    async (args) => {
+      let samples = args.hexSamples ?? [];
+      if (samples.length === 0 && args.fromSessionId) {
+        const s = manager.getSession(args.fromSessionId);
+        if (!s) throw new Error(`Session "${args.fromSessionId}" not found`);
+        samples = s.getPackets({ limit: args.fromSessionLimit }).map((p) => p.rawHex);
+      }
+      return jsonResult(
+        analyzePacketCorpus({
+          hexSamples: samples,
+          baselineHex: args.baselineHex,
+          currentHex: args.currentHex,
+          protocolId: args.protocolId,
+          protocolName: args.protocolName,
+        })
+      );
+    }
+  );
+
+  mcp.registerTool(
+    'extract_c_protocol_hints',
+    {
+      description:
+        'Parse a C/C++ firmware snippet (#define constants, packed struct & bitfields, tx_buf[] packing assignments, CRC/XOR hints) into a draft Serial Nexus declarative YAML protocol specification.',
+      inputSchema: {
+        code: z.string(),
+        protocolId: z.string().optional(),
+        protocolName: z.string().optional(),
+      },
+    },
+    async ({ code, protocolId, protocolName }) =>
+      jsonResult(parseCFirmwareSnippet(code, protocolId, protocolName))
+  );
+
+  mcp.registerTool(
+    'generate_protocol_spec_doc',
+    {
+      description:
+        'Export a verified declarative protocol definition (by protocolId or inline YAML/JSON sourceCode) into an engineering Markdown table or Excel-ready UTF-8 CSV specification.',
+      inputSchema: {
+        protocolId: z.string().optional(),
+        sourceCode: z.string().optional(),
+        format: z.enum(['yaml', 'json']).optional().default('yaml'),
+        docFormat: z.enum(['markdown', 'csv']).optional().default('markdown'),
+      },
+    },
+    async ({ protocolId, sourceCode, format, docFormat }) => {
+      let resolvedSpec: DeclarativeProtocolSpec | undefined;
+      if (sourceCode) {
+        resolvedSpec = parseDeclarativeYamlOrJson(sourceCode, format);
+      } else if (protocolId) {
+        const pluginWithSrc = manager.registry.getPluginWithSource(protocolId);
+        if (!pluginWithSrc?.sourceCode) {
+          throw new Error(`Declarative YAML/JSON source not found for protocol "${protocolId}"`);
+        }
+        const fmt =
+          pluginWithSrc.summary.sourceType === 'declarative-json' ? 'json' : 'yaml';
+        resolvedSpec = parseDeclarativeYamlOrJson(pluginWithSrc.sourceCode, fmt);
+      }
+      if (!resolvedSpec) {
+        throw new Error('Provide either protocolId (declarative) or sourceCode');
+      }
+      return jsonResult(generateProtocolSpecDocument(resolvedSpec, docFormat));
+    }
   );
 
   return mcp;
