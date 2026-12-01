@@ -1,0 +1,17 @@
+{
+  "servers": {
+    "serial-nexus-http": {
+      "type": "http",
+      "url": "http://localhost:4580/mcp"
+    },
+    "serial-nexus-stdio": {
+      "type": "stdio",
+      "command": "node",
+      "args": [
+        "--no-warnings",
+        "${workspaceFolder}/node_modules/tsx/dist/cli.mjs",
+        "${workspaceFolder}/packages/server/src/mcp/stdio-bridge.ts"
+      ]
+    }
+  }
+}

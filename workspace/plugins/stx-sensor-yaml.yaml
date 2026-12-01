@@ -1,0 +1,83 @@
+id: stx-sensor-yaml
+name: STX Sensor (Declarative YAML)
+version: 1.0.0
+description: Declarative YAML schema example matching SIM://UART2-STX-SENSOR frames (0x02 ADDR CMD LEN [TEMP*10] [PRESS*10] [FLAGS] [MODE] XOR8 0x03)
+framing:
+  mode: header-length
+  headerBytes: [2]
+  lengthOffset: 3
+  lengthBytes: 1
+  totalLengthOffset: 6
+  maxFrameSize: 256
+minLength: 12
+checksum:
+  algo: xor8
+  startOffset: 1
+  endOffsetFromEnd: 2
+  checksumOffsetFromEnd: 2
+roleMatch:
+  offset: 2
+  masterValues: [1, 2]
+  slaveValues: [129]
+summaryTemplate: "Sensor #{addr} Temp={disch_temp}°C Press={high_press}bar Mode={mode}"
+fields:
+  - key: stx
+    label: STX Header
+    offset: 0
+    type: uint8
+    colorRole: header
+    watchable: false
+  - key: addr
+    label: Device Address
+    offset: 1
+    type: uint8
+    colorRole: address
+    watchable: false
+  - key: cmd
+    label: Command
+    offset: 2
+    type: uint8
+    colorRole: command
+    watchable: false
+  - key: len
+    label: Payload Length
+    offset: 3
+    type: uint8
+    colorRole: length
+    watchable: false
+  - key: disch_temp
+    label: Discharge Temp
+    offset: 4
+    type: uint16
+    endian: AB_CD
+    scale: 0.1
+    unit: "°C"
+    colorRole: payload
+    watchable: true
+  - key: high_press
+    label: High Pressure
+    offset: 6
+    type: uint16
+    endian: AB_CD
+    scale: 0.1
+    unit: "bar"
+    colorRole: payload
+    watchable: true
+  - key: overheat_bit
+    label: Overheat Bit
+    offset: 8
+    type: bitfield
+    length: 1
+    bitOffset: 1
+    bitLength: 1
+    colorRole: payload
+    watchable: true
+  - key: mode
+    label: Operating Mode
+    offset: 9
+    type: uint8
+    enumMap:
+      "1": NORMAL
+      "2": OVERHEAT
+    colorRole: payload
+    watchable: true

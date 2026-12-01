@@ -1,0 +1,8 @@
+node_modules/
+packages/*/dist/
+workspace/data/*.sqlite*
+workspace/data/active-workspace.snx.json
+workspace/plugins/.dryrun-*
+*.log
+.DS_Store
+Thumbs.db

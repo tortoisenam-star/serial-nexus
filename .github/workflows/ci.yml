@@ -1,0 +1,58 @@
+name: CI & Windows Release Bundle
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: write
+
+jobs:
+  test-and-build:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22 LTS
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Run unit, protocol, SQLite & MCP E2E tests
+        run: npm test
+
+      - name: Build shared, web UI, and typecheck server
+        run: npm run build
+
+      - name: Package Windows release bundle
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $stage = "$env:RUNNER_TEMP\serial-nexus-bundle"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item package.json, package-lock.json, tsconfig.base.json, setup.bat, setup.ps1, start.bat, start.ps1, README.md, mcp-config.example.json $stage
+          Copy-Item -Recurse docs, .vscode, workspace $stage
+          New-Item -ItemType Directory -Force -Path "$stage\packages\shared", "$stage\packages\server", "$stage\packages\web" | Out-Null
+          Copy-Item packages\shared\package.json "$stage\packages\shared\"
+          Copy-Item -Recurse packages\shared\dist "$stage\packages\shared\dist"
+          Copy-Item packages\server\package.json, packages\server\tsconfig.json "$stage\packages\server\"
+          Copy-Item -Recurse packages\server\src "$stage\packages\server\src"
+          Copy-Item packages\web\package.json "$stage\packages\web\"
+          Copy-Item -Recurse packages\web\dist "$stage\packages\web\dist"
+          Compress-Archive -Path "$stage\*" -DestinationPath "serial-nexus-win-x64-bundle.zip" -Force
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: serial-nexus-win-x64-bundle.zip
+          generate_release_notes: true

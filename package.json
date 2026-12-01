@@ -1,0 +1,21 @@
+{
+  "name": "serial-nexus",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Extensible Multi-UART Serial COM Port Poller, Bus Sniffer, HIL Simulator, Dual-Track Protocol Workbench, Remote Web UI & VS Code AI Agent (MCP) Platform",
+  "workspaces": [
+    "packages/shared",
+    "packages/server",
+    "packages/web"
+  ],
+  "scripts": {
+    "build": "npm run build --workspace=@serial-nexus/shared && npm run build --workspace=@serial-nexus/web && npm run typecheck --workspace=@serial-nexus/server",
+    "dev": "npm run dev --workspace=@serial-nexus/server",
+    "start": "npm run start --workspace=@serial-nexus/server",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.3",
+    "vitest": "^3.0.7"
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "mcpServers": {
+    "serial-nexus-http": {
+      "url": "http://127.0.0.1:4580/mcp"
+    },
+    "serial-nexus-stdio": {
+      "command": "node",
+      "args": [
+        "--no-warnings",
+        "<REPO_PATH>/node_modules/tsx/dist/cli.mjs",
+        "<REPO_PATH>/packages/server/src/mcp/stdio-bridge.ts"
+      ]
+    }
+  }
+}
