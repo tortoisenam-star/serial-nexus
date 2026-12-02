@@ -63,6 +63,7 @@ export function createSerialNexusMcpServer(manager: SessionManager): McpServer {
         stopBits: z.union([z.literal(1), z.literal(1.5), z.literal(2)]).optional().default(1),
         mode: z.enum(['poller', 'sniffer', 'slave']).optional().default('poller'),
         protocolId: z.string().optional().default('modbus-rtu'),
+        packetTimeoutMs: z.number().int().min(0).nullable().optional(),
         autoOpen: z.boolean().optional().default(true),
       },
     },
@@ -72,6 +73,7 @@ export function createSerialNexusMcpServer(manager: SessionManager): McpServer {
         label: args.label,
         mode: args.mode,
         protocolId: args.protocolId,
+        packetTimeoutMs: args.packetTimeoutMs,
         serialConfig: {
           portPath: args.portPath,
           baudRate: args.baudRate,
@@ -122,7 +124,7 @@ export function createSerialNexusMcpServer(manager: SessionManager): McpServer {
   mcp.registerTool(
     'configure_session',
     {
-      description: 'Update session configuration (baudRate, parity, mode, protocolId, responseTimeoutMs, etc.).',
+      description: 'Update session configuration (baudRate, parity, mode, protocolId, packetTimeoutMs, responseTimeoutMs, etc.).',
       inputSchema: {
         sessionId: z.string(),
         label: z.string().optional(),
@@ -131,6 +133,7 @@ export function createSerialNexusMcpServer(manager: SessionManager): McpServer {
         baudRate: z.number().int().optional(),
         parity: z.enum(['none', 'even', 'odd', 'mark', 'space']).optional(),
         portPath: z.string().optional(),
+        packetTimeoutMs: z.number().int().min(0).nullable().optional(),
         responseTimeoutMs: z.number().int().optional(),
         interPollDelayMs: z.number().int().optional(),
       },
@@ -142,6 +145,7 @@ export function createSerialNexusMcpServer(manager: SessionManager): McpServer {
         label: args.label,
         mode: args.mode,
         protocolId: args.protocolId,
+        packetTimeoutMs: args.packetTimeoutMs,
         responseTimeoutMs: args.responseTimeoutMs,
         interPollDelayMs: args.interPollDelayMs,
         serialConfig:

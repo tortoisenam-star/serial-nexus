@@ -51,6 +51,7 @@ export class SerialSession extends EventEmitter {
   public protocolId: string;
   public serialConfig: SerialConfig;
   public framingOverride?: FramingConfig;
+  public packetTimeoutMs?: number;
   public responseTimeoutMs: number;
   public interPollDelayMs: number;
   public pollBlocks: PollBlock[];
@@ -117,6 +118,13 @@ export class SerialSession extends EventEmitter {
     this.protocolId = snapshot.protocolId;
     this.serialConfig = { ...snapshot.serialConfig };
     this.framingOverride = snapshot.framingOverride;
+    this.packetTimeoutMs =
+      snapshot.packetTimeoutMs !== null &&
+      snapshot.packetTimeoutMs !== undefined &&
+      Number.isFinite(snapshot.packetTimeoutMs) &&
+      snapshot.packetTimeoutMs > 0
+        ? Math.max(1, Math.round(snapshot.packetTimeoutMs))
+        : undefined;
     this.responseTimeoutMs = snapshot.responseTimeoutMs ?? 450;
     this.interPollDelayMs = snapshot.interPollDelayMs ?? 30;
     this.pollBlocks = structuredClone(snapshot.pollBlocks ?? []);
@@ -138,7 +146,8 @@ export class SerialSession extends EventEmitter {
     this.framer = new StreamFramer(
       this.getEffectiveFraming(),
       this.serialConfig.baudRate,
-      (frame, ts) => this.handleIncomingFrame(frame, ts)
+      (frame, ts) => this.handleIncomingFrame(frame, ts),
+      this.packetTimeoutMs
     );
   }
 
@@ -152,7 +161,11 @@ export class SerialSession extends EventEmitter {
   }
 
   refreshProtocolFraming(): void {
-    this.framer.updateConfig(this.getEffectiveFraming(), this.serialConfig.baudRate);
+    this.framer.updateConfig(
+      this.getEffectiveFraming(),
+      this.serialConfig.baudRate,
+      this.packetTimeoutMs
+    );
   }
 
   toSnapshot(): SerialSessionSnapshot {
@@ -169,6 +182,7 @@ export class SerialSession extends EventEmitter {
       serialConfig: { ...this.serialConfig },
       modemSignals: { ...this.modemSignals },
       framingOverride: this.framingOverride,
+      packetTimeoutMs: this.packetTimeoutMs,
       responseTimeoutMs: this.responseTimeoutMs,
       interPollDelayMs: this.interPollDelayMs,
       pollBlocks: structuredClone(this.pollBlocks),
@@ -296,6 +310,14 @@ export class SerialSession extends EventEmitter {
     }
     if (patch.protocolId !== undefined) this.protocolId = patch.protocolId;
     if (patch.framingOverride !== undefined) this.framingOverride = patch.framingOverride;
+    if (patch.packetTimeoutMs !== undefined) {
+      this.packetTimeoutMs =
+        patch.packetTimeoutMs !== null &&
+        Number.isFinite(patch.packetTimeoutMs) &&
+        patch.packetTimeoutMs > 0
+          ? Math.max(1, Math.round(patch.packetTimeoutMs))
+          : undefined;
+    }
     if (patch.responseTimeoutMs !== undefined) this.responseTimeoutMs = patch.responseTimeoutMs;
     if (patch.interPollDelayMs !== undefined) this.interPollDelayMs = patch.interPollDelayMs;
     if (patch.serialConfig !== undefined) {

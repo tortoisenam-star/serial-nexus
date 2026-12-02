@@ -314,4 +314,58 @@ fields:
     expect(JSON.stringify(sessRes)).toContain('uart1-modbus');
     await stdioClient.close();
   });
+
+  it('supports low baud rates (1200/2400/4800) and adjustable packetTimeoutMs via HTTP API', async () => {
+    const h = await createTestHarness();
+    const baseUrl = `http://127.0.0.1:${h.port}`;
+
+    const createRes = await fetch(`${baseUrl}/api/sessions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        label: 'Low Baud Test',
+        portPath: 'SIM://LOOPBACK-A',
+        baudRate: 1200,
+        parity: 'even',
+        mode: 'sniffer',
+        protocolId: 'raw-gap',
+        packetTimeoutMs: 75,
+        autoOpen: false,
+      }),
+    });
+    expect(createRes.ok).toBe(true);
+    const created = (await createRes.json()) as {
+      id: string;
+      serialConfig: { baudRate: number; parity: string };
+      packetTimeoutMs?: number | null;
+    };
+    expect(created.serialConfig.baudRate).toBe(1200);
+    expect(created.serialConfig.parity).toBe('even');
+    expect(created.packetTimeoutMs).toBe(75);
+
+    const patchRes = await fetch(`${baseUrl}/api/sessions/${encodeURIComponent(created.id)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        serialConfig: { baudRate: 2400 },
+        packetTimeoutMs: 120,
+      }),
+    });
+    expect(patchRes.ok).toBe(true);
+    const patched = (await patchRes.json()) as {
+      serialConfig: { baudRate: number };
+      packetTimeoutMs?: number | null;
+    };
+    expect(patched.serialConfig.baudRate).toBe(2400);
+    expect(patched.packetTimeoutMs).toBe(120);
+
+    const clearRes = await fetch(`${baseUrl}/api/sessions/${encodeURIComponent(created.id)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ packetTimeoutMs: null }),
+    });
+    expect(clearRes.ok).toBe(true);
+    const cleared = (await clearRes.json()) as { packetTimeoutMs?: number | null };
+    expect(cleared.packetTimeoutMs).toBeUndefined();
+  });
 });

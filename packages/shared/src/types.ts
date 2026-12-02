@@ -42,6 +42,10 @@ export interface SerialPortInfo {
   description?: string;
 }
 
+export const STANDARD_BAUD_RATES = [
+  1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200, 250000, 500000, 921600, 1000000,
+] as const;
+
 export interface SerialConfig {
   portPath: string;
   baudRate: number;
@@ -338,6 +342,7 @@ export interface SerialSessionSnapshot {
   serialConfig: SerialConfig;
   modemSignals: ModemSignals;
   framingOverride?: FramingConfig;
+  packetTimeoutMs?: number | null;
   responseTimeoutMs: number;
   interPollDelayMs: number;
   pollBlocks: PollBlock[];

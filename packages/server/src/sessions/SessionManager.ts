@@ -585,10 +585,25 @@ export class SessionManager extends EventEmitter {
     return this.sessions.get(id);
   }
 
-  createSession(input: Partial<SerialSessionSnapshot> & { portPath?: string }): SerialSessionSnapshot {
+  createSession(
+    input: Partial<SerialSessionSnapshot> & {
+      portPath?: string;
+      baudRate?: number;
+      dataBits?: 5 | 6 | 7 | 8;
+      stopBits?: 1 | 1.5 | 2;
+      parity?: 'none' | 'even' | 'odd' | 'mark' | 'space';
+    }
+  ): SerialSessionSnapshot {
     const idx = this.sessions.size;
     const id = input.id || `port_${Date.now().toString(36)}_${idx}`;
     const portPath = input.serialConfig?.portPath || input.portPath || 'SIM://LOOPBACK-A';
+    const packetTimeoutMs =
+      input.packetTimeoutMs !== null &&
+      input.packetTimeoutMs !== undefined &&
+      Number.isFinite(input.packetTimeoutMs) &&
+      input.packetTimeoutMs > 0
+        ? Math.max(1, Math.round(input.packetTimeoutMs))
+        : undefined;
     const snap: SerialSessionSnapshot = {
       id,
       label: input.label || portPath.replace('SIM://', ''),
@@ -600,10 +615,10 @@ export class SessionManager extends EventEmitter {
       recordingId: null,
       serialConfig: {
         portPath,
-        baudRate: input.serialConfig?.baudRate ?? 115200,
-        dataBits: input.serialConfig?.dataBits ?? 8,
-        stopBits: input.serialConfig?.stopBits ?? 1,
-        parity: input.serialConfig?.parity ?? 'none',
+        baudRate: input.serialConfig?.baudRate ?? input.baudRate ?? 115200,
+        dataBits: input.serialConfig?.dataBits ?? input.dataBits ?? 8,
+        stopBits: input.serialConfig?.stopBits ?? input.stopBits ?? 1,
+        parity: input.serialConfig?.parity ?? input.parity ?? 'none',
         rtscts: input.serialConfig?.rtscts ?? false,
         autoReconnect: input.serialConfig?.autoReconnect ?? true,
         rts: input.serialConfig?.rts ?? true,
@@ -611,6 +626,7 @@ export class SessionManager extends EventEmitter {
       },
       modemSignals: { cts: false, dsr: false, dcd: false, ring: false },
       framingOverride: input.framingOverride,
+      packetTimeoutMs,
       responseTimeoutMs: input.responseTimeoutMs ?? 450,
       interPollDelayMs: input.interPollDelayMs ?? 30,
       pollBlocks: input.pollBlocks ?? [],

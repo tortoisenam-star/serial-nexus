@@ -7,13 +7,18 @@ export class StreamFramer {
   constructor(
     private framing: FramingConfig,
     private baudRate: number,
-    private onFrame: (frame: Uint8Array, timestampMs: number) => void
+    private onFrame: (frame: Uint8Array, timestampMs: number) => void,
+    private packetTimeoutMs?: number
   ) {}
 
-  updateConfig(framing: FramingConfig, baudRate: number): void {
+  updateConfig(framing: FramingConfig, baudRate: number, packetTimeoutMs?: number): void {
     this.flushSilence();
     this.framing = framing;
     this.baudRate = baudRate;
+    this.packetTimeoutMs =
+      packetTimeoutMs !== undefined && Number.isFinite(packetTimeoutMs) && packetTimeoutMs > 0
+        ? Math.max(1, Math.round(packetTimeoutMs))
+        : undefined;
   }
 
   push(chunk: Uint8Array, timestampMs = Date.now()): void {
@@ -25,26 +30,36 @@ export class StreamFramer {
     const mode = this.framing.mode;
     if (mode === 'delimiter') {
       this.drainDelimiter(timestampMs);
+      if (this.packetTimeoutMs) {
+        if (this.buffer.length > 0) this.armSilenceTimer(this.packetTimeoutMs, timestampMs);
+        else this.clearSilenceTimer();
+      }
     } else if (mode === 'header-length') {
       this.drainHeaderLength(timestampMs);
+      if (this.packetTimeoutMs) {
+        if (this.buffer.length > 0) this.armSilenceTimer(this.packetTimeoutMs, timestampMs);
+        else this.clearSilenceTimer();
+      }
     } else if (mode === 'modbus-rtu') {
       this.drainModbusRtu(timestampMs);
-      this.armSilenceTimer(this.getModbusGapMs(), timestampMs);
+      if (this.buffer.length > 0) {
+        this.armSilenceTimer(this.packetTimeoutMs ?? this.getModbusGapMs(), timestampMs);
+      } else {
+        this.clearSilenceTimer();
+      }
     } else {
       // silence-gap or custom fallback
       const gapMs =
-        this.framing.mode === 'silence-gap' && this.framing.gapMs
+        this.packetTimeoutMs ??
+        (this.framing.mode === 'silence-gap' && this.framing.gapMs
           ? this.framing.gapMs
-          : Math.max(8, this.getModbusGapMs());
+          : Math.max(8, this.getModbusGapMs()));
       this.armSilenceTimer(gapMs, timestampMs);
     }
   }
 
   flushSilence(timestampMs = Date.now()): void {
-    if (this.silenceTimer) {
-      clearTimeout(this.silenceTimer);
-      this.silenceTimer = null;
-    }
+    this.clearSilenceTimer();
     if (this.buffer.length > 0) {
       const frame = new Uint8Array(this.buffer);
       this.buffer = [];
@@ -53,11 +68,15 @@ export class StreamFramer {
   }
 
   dispose(): void {
+    this.clearSilenceTimer();
+    this.buffer = [];
+  }
+
+  private clearSilenceTimer(): void {
     if (this.silenceTimer) {
       clearTimeout(this.silenceTimer);
       this.silenceTimer = null;
     }
-    this.buffer = [];
   }
 
   private getModbusGapMs(): number {

@@ -56,6 +56,7 @@ export const api = {
     stopBits?: number;
     mode?: 'poller' | 'sniffer' | 'slave';
     protocolId?: string;
+    packetTimeoutMs?: number | null;
     autoOpen?: boolean;
   }) => req<SerialSessionSnapshot>('/api/sessions', { method: 'POST', body: JSON.stringify(body) }),
 

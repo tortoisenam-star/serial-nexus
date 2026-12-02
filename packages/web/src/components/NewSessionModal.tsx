@@ -1,12 +1,14 @@
 import React, { useEffect, useState } from 'react';
 import { Plus, RefreshCw, X } from 'lucide-react';
-import type { SerialPortInfo } from '@serial-nexus/shared';
+import { STANDARD_BAUD_RATES, type SerialPortInfo } from '@serial-nexus/shared';
 import { api } from '../api/client';
 import { useNexusStore } from '../store/useNexusStore';
 
 interface NewSessionModalProps {
   onClose: () => void;
 }
+
+const STANDARD_BAUDS: readonly number[] = STANDARD_BAUD_RATES;
 
 export const NewSessionModal: React.FC<NewSessionModalProps> = ({ onClose }) => {
   const protocols = useNexusStore((s) => s.protocols);
@@ -16,6 +18,7 @@ export const NewSessionModal: React.FC<NewSessionModalProps> = ({ onClose }) => 
   const [portPath, setPortPath] = useState('SIM://LOOPBACK-A');
   const [label, setLabel] = useState('');
   const [baudRate, setBaudRate] = useState(115200);
+  const [packetTimeoutInput, setPacketTimeoutInput] = useState('');
   const [parity, setParity] = useState<'none' | 'even' | 'odd' | 'mark' | 'space'>('none');
   const [mode, setMode] = useState<'poller' | 'sniffer' | 'slave'>('poller');
   const [protocolId, setProtocolId] = useState('modbus-rtu');
@@ -37,6 +40,11 @@ export const NewSessionModal: React.FC<NewSessionModalProps> = ({ onClose }) => 
     e.preventDefault();
     setErr(null);
     try {
+      const parsedTimeout = Number(packetTimeoutInput.trim());
+      const packetTimeoutMs =
+        packetTimeoutInput.trim() !== '' && Number.isFinite(parsedTimeout) && parsedTimeout > 0
+          ? Math.max(1, Math.round(parsedTimeout))
+          : undefined;
       const created = await api.createSession({
         label: label.trim() || portPath.replace('SIM://', ''),
         portPath,
@@ -44,6 +52,7 @@ export const NewSessionModal: React.FC<NewSessionModalProps> = ({ onClose }) => 
         parity,
         mode,
         protocolId,
+        packetTimeoutMs,
         autoOpen: true,
       });
       setUiPatch({ layoutMode: 'single', activeTab: created.id });
@@ -114,14 +123,31 @@ export const NewSessionModal: React.FC<NewSessionModalProps> = ({ onClose }) => 
           </div>
           <div>
             <label className="block mb-1" style={{ color: 'var(--text-secondary)' }}>
-              Baudrate (직접 입력 가능)
+              Baudrate (프리셋 / 직접 입력)
             </label>
-            <input
-              type="number"
-              value={baudRate}
-              onChange={(e) => setBaudRate(Number(e.target.value) || 115200)}
-              className="snx-input w-full px-2.5 py-1.5 mono rounded-lg text-xs"
-            />
+            <div className="flex items-center gap-1.5">
+              <select
+                value={STANDARD_BAUDS.includes(baudRate) ? baudRate : 'custom'}
+                onChange={(e) => {
+                  if (e.target.value !== 'custom') setBaudRate(Number(e.target.value));
+                }}
+                className="snx-input w-24 px-1.5 py-1.5 mono rounded-lg text-xs"
+              >
+                {STANDARD_BAUDS.map((b) => (
+                  <option key={b} value={b}>
+                    {b}
+                  </option>
+                ))}
+                <option value="custom">Custom</option>
+              </select>
+              <input
+                type="number"
+                min={300}
+                value={baudRate}
+                onChange={(e) => setBaudRate(Number(e.target.value) || 115200)}
+                className="snx-input flex-1 min-w-0 px-2 py-1.5 mono rounded-lg text-xs"
+              />
+            </div>
           </div>
         </div>
 
@@ -172,6 +198,21 @@ export const NewSessionModal: React.FC<NewSessionModalProps> = ({ onClose }) => 
               ))}
             </select>
           </div>
+        </div>
+
+        <div>
+          <label className="block mb-1" style={{ color: 'var(--text-secondary)' }}>
+            패킷 구분 타임아웃 (Idle Gap, ms)
+          </label>
+          <input
+            type="number"
+            min={0}
+            step={1}
+            value={packetTimeoutInput}
+            onChange={(e) => setPacketTimeoutInput(e.target.value)}
+            placeholder="비워두면 프로토콜 자동 기본값 (예: 20, 50, 100)"
+            className="snx-input w-full px-2.5 py-1.5 mono rounded-lg text-xs"
+          />
         </div>
 
         {err && (

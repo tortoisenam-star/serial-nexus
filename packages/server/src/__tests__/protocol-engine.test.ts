@@ -96,6 +96,39 @@ describe('StreamFramer Fragmentation & Burst Handling', () => {
     expect(hlFrames[0].length).toBe(10);
     hlFramer.dispose();
   });
+
+  it('respects custom packetTimeoutMs for silence-gap and partial delimiter flush', async () => {
+    const gapFrames: Uint8Array[] = [];
+    const gapFramer = new StreamFramer(
+      { mode: 'silence-gap', gapMs: 12 },
+      1200,
+      (f) => gapFrames.push(f),
+      60
+    );
+    gapFramer.push(hexToBytes('AA 01'));
+    await new Promise((r) => setTimeout(r, 25));
+    // Still within 60ms custom packet timeout (would have flushed at 12ms without override)
+    expect(gapFrames.length).toBe(0);
+    gapFramer.push(hexToBytes('02 BB'));
+    await new Promise((r) => setTimeout(r, 85));
+    expect(gapFrames.length).toBe(1);
+    expect(Array.from(gapFrames[0])).toEqual([0xaa, 0x01, 0x02, 0xbb]);
+    gapFramer.dispose();
+
+    // Delimiter mode with explicit packetTimeoutMs flushes incomplete trailing bytes
+    const delFrames: Uint8Array[] = [];
+    const delFramer = new StreamFramer(
+      { mode: 'delimiter', endBytes: [0x0a], includeDelimiters: true },
+      2400,
+      (f) => delFrames.push(f),
+      35
+    );
+    delFramer.push(hexToBytes('41 42 43')); // no 0x0A terminator
+    await new Promise((r) => setTimeout(r, 60));
+    expect(delFrames.length).toBe(1);
+    expect(Array.from(delFrames[0])).toEqual([0x41, 0x42, 0x43]);
+    delFramer.dispose();
+  });
 });
 
 describe('Built-in & Dual-Track Protocol Engine', () => {

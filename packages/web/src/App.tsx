@@ -15,6 +15,7 @@ import {
   LineChart,
   Moon,
   PanelLeft,
+  Pencil,
   Plus,
   Save,
   Sliders,
@@ -69,10 +70,25 @@ export const App: React.FC = () => {
   const [showRemoteModal, setShowRemoteModal] = useState(false);
   const [showNewSession, setShowNewSession] = useState(false);
   const [showWorkspaceMenu, setShowWorkspaceMenu] = useState(false);
+  const [editingSessionId, setEditingSessionId] = useState<string | null>(null);
+  const [editingLabel, setEditingLabel] = useState('');
   const [profiles, setProfiles] = useState<
     Array<{ fileName: string; name: string; updatedAtMs: number; sessionCount: number }>
   >([]);
   const workspaceMenuRef = useRef<HTMLDivElement | null>(null);
+
+  const startRename = (sessionId: string, currentLabel: string) => {
+    setEditingSessionId(sessionId);
+    setEditingLabel(currentLabel);
+  };
+
+  const commitRename = (sessionId: string, originalLabel: string) => {
+    const trimmed = editingLabel.trim();
+    setEditingSessionId(null);
+    if (trimmed && trimmed !== originalLabel) {
+      void api.updateSession(sessionId, { label: trimmed });
+    }
+  };
 
   useEffect(() => {
     const cleanup = initWs();
@@ -427,19 +443,66 @@ export const App: React.FC = () => {
 
                       <div className="flex-1 min-w-0">
                         <div className="flex items-center justify-between gap-1">
-                          <span className="text-xs font-medium truncate">{s.label}</span>
-                          {s.metrics.crcErrors > 0 && (
-                            <span className="mono text-[10px] px-1 rounded bg-rose-500/15 text-rose-400">
+                          {editingSessionId === s.id ? (
+                            <input
+                              type="text"
+                              autoFocus
+                              value={editingLabel}
+                              onClick={(e) => e.stopPropagation()}
+                              onFocus={(e) => e.currentTarget.select()}
+                              onChange={(e) => setEditingLabel(e.target.value)}
+                              onBlur={() => commitRename(s.id, s.label)}
+                              onKeyDown={(e) => {
+                                e.stopPropagation();
+                                if (e.key === 'Enter') commitRename(s.id, s.label);
+                                if (e.key === 'Escape') setEditingSessionId(null);
+                              }}
+                              className="snx-input w-full px-1.5 py-0.5 rounded text-xs font-medium"
+                            />
+                          ) : (
+                            <div className="flex items-center gap-1 min-w-0">
+                              <span
+                                className="text-xs font-medium truncate"
+                                title="더블클릭하여 이름 변경"
+                                onDoubleClick={(e) => {
+                                  e.stopPropagation();
+                                  startRename(s.id, s.label);
+                                }}
+                              >
+                                {s.label}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  startRename(s.id, s.label);
+                                }}
+                                title="채널 이름 변경"
+                                className="opacity-0 group-hover:opacity-100 p-0.5 rounded snx-press shrink-0 transition-opacity"
+                                style={{ color: 'var(--text-muted)' }}
+                              >
+                                <Pencil className="w-2.5 h-2.5" />
+                              </button>
+                            </div>
+                          )}
+                          {s.metrics.crcErrors > 0 && editingSessionId !== s.id && (
+                            <span className="mono text-[10px] px-1 rounded bg-rose-500/15 text-rose-400 shrink-0">
                               {s.metrics.crcErrors}
                             </span>
                           )}
                         </div>
                         <div
-                          className="flex items-center justify-between text-[10.5px] mono mt-0.5"
+                          className="flex items-center justify-between gap-1.5 text-[10.5px] mono mt-0.5"
                           style={{ color: 'var(--text-muted)' }}
                         >
-                          <span>{s.serialConfig.baudRate}</span>
-                          <span>
+                          <span
+                            className="truncate"
+                            title={`${s.serialConfig.portPath} · ${s.serialConfig.baudRate} bps`}
+                          >
+                            {s.serialConfig.portPath.replace(/^SIM:\/\//, '')} ·{' '}
+                            {s.serialConfig.baudRate}
+                          </span>
+                          <span className="shrink-0">
                             {s.metrics.txPackets}/{s.metrics.rxPackets}
                           </span>
                         </div>

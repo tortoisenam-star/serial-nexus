@@ -1,6 +1,10 @@
 import React, { useEffect, useState } from 'react';
-import { CircleDot, Plug, PlugZap, Trash2 } from 'lucide-react';
-import type { SerialSessionSnapshot } from '@serial-nexus/shared';
+import { CircleDot, Plug, PlugZap, RefreshCw, Trash2 } from 'lucide-react';
+import {
+  STANDARD_BAUD_RATES,
+  type SerialPortInfo,
+  type SerialSessionSnapshot,
+} from '@serial-nexus/shared';
 import { api } from '../api/client';
 import { useNexusStore } from '../store/useNexusStore';
 
@@ -8,15 +12,36 @@ interface PortToolbarProps {
   session: SerialSessionSnapshot;
 }
 
-const STANDARD_BAUDS = [9600, 19200, 38400, 57600, 115200, 250000, 500000, 921600, 1000000];
+const STANDARD_BAUDS: readonly number[] = STANDARD_BAUD_RATES;
 
 export const PortToolbar: React.FC<PortToolbarProps> = ({ session }) => {
   const protocols = useNexusStore((s) => s.protocols);
+  const [ports, setPorts] = useState<SerialPortInfo[]>([]);
   const [customBaud, setCustomBaud] = useState(String(session.serialConfig.baudRate));
+  const [packetTimeoutInput, setPacketTimeoutInput] = useState(
+    session.packetTimeoutMs ? String(session.packetTimeoutMs) : ''
+  );
+
+  const loadPorts = async () => {
+    try {
+      const list = await api.listPorts();
+      setPorts(list);
+    } catch {
+      // ignore transient fetch errors
+    }
+  };
+
+  useEffect(() => {
+    void loadPorts();
+  }, []);
 
   useEffect(() => {
     setCustomBaud(String(session.serialConfig.baudRate));
   }, [session.id, session.serialConfig.baudRate]);
+
+  useEffect(() => {
+    setPacketTimeoutInput(session.packetTimeoutMs ? String(session.packetTimeoutMs) : '');
+  }, [session.id, session.packetTimeoutMs]);
 
   const toggleOpen = async () => {
     if (session.connected) await api.closePort(session.id);
@@ -28,12 +53,36 @@ export const PortToolbar: React.FC<PortToolbarProps> = ({ session }) => {
     else await api.startSessionRecording(session.id);
   };
 
+  const applyPortPath = (nextPath: string) => {
+    if (!nextPath || nextPath === session.serialConfig.portPath) return;
+    void api.updateSession(session.id, {
+      serialConfig: { ...session.serialConfig, portPath: nextPath },
+    });
+  };
+
   const applyBaud = (val: number) => {
     if (!Number.isFinite(val) || val < 300) return;
     setCustomBaud(String(val));
     void api.updateSession(session.id, {
       serialConfig: { ...session.serialConfig, baudRate: val },
     });
+  };
+
+  const applyPacketTimeout = (raw: string) => {
+    const trimmed = raw.trim();
+    if (trimmed === '' || Number(trimmed) <= 0) {
+      setPacketTimeoutInput('');
+      if (session.packetTimeoutMs) {
+        void api.updateSession(session.id, { packetTimeoutMs: null });
+      }
+      return;
+    }
+    const parsed = Math.max(1, Math.round(Number(trimmed)));
+    if (!Number.isFinite(parsed)) return;
+    setPacketTimeoutInput(String(parsed));
+    if (parsed !== session.packetTimeoutMs) {
+      void api.updateSession(session.id, { packetTimeoutMs: parsed });
+    }
   };
 
   return (
@@ -56,16 +105,36 @@ export const PortToolbar: React.FC<PortToolbarProps> = ({ session }) => {
           </span>
         </button>
 
-        <span
-          className="mono px-2 py-1 rounded-md text-[11px]"
-          style={{
-            background: 'var(--bg-subtle)',
-            border: '1px solid var(--border-subtle)',
-            color: 'var(--text-primary)',
-          }}
-        >
-          {session.serialConfig.portPath}
-        </span>
+        {/* Port selector (hot-swap COM / SIM port) */}
+        <div className="flex items-center gap-1">
+          <select
+            value={session.serialConfig.portPath}
+            onFocus={() => void loadPorts()}
+            onChange={(e) => applyPortPath(e.target.value)}
+            className="snx-input px-2 py-1 mono rounded-md text-xs max-w-[180px]"
+            title="COM 포트 변경 (연결 중이면 기존 포트를 닫고 새 포트로 자동 전환)"
+          >
+            {!ports.some((p) => p.path === session.serialConfig.portPath) && (
+              <option value={session.serialConfig.portPath}>
+                {session.serialConfig.portPath}
+              </option>
+            )}
+            {ports.map((p) => (
+              <option key={p.path} value={p.path}>
+                {p.path}
+                {p.isVirtual ? '' : p.manufacturer ? ` (${p.manufacturer})` : ''}
+              </option>
+            ))}
+          </select>
+          <button
+            type="button"
+            onClick={() => void loadPorts()}
+            className="snx-btn p-1"
+            title="COM 포트 목록 새로고침"
+          >
+            <RefreshCw className="w-3 h-3" />
+          </button>
+        </div>
 
         {/* Baudrate preset + custom */}
         <div className="flex items-center gap-1">
@@ -129,6 +198,32 @@ export const PortToolbar: React.FC<PortToolbarProps> = ({ session }) => {
             </option>
           ))}
         </select>
+
+        {/* Packet Frame Timeout (Inter-byte Gap ms) */}
+        <div
+          className="flex items-center gap-1"
+          title="한 패킷으로 묶는 무응답(Idle) 타임아웃 (ms). 비우거나 0이면 프로토콜 기본값 사용"
+        >
+          <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+            PktGap
+          </span>
+          <input
+            type="number"
+            min={0}
+            step={1}
+            value={packetTimeoutInput}
+            placeholder="Auto"
+            onChange={(e) => setPacketTimeoutInput(e.target.value)}
+            onBlur={() => applyPacketTimeout(packetTimeoutInput)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') applyPacketTimeout(packetTimeoutInput);
+            }}
+            className="snx-input w-16 px-1.5 py-1 mono rounded-md text-xs"
+          />
+          <span className="text-[10.5px] mono" style={{ color: 'var(--text-muted)' }}>
+            ms
+          </span>
+        </div>
 
         {/* RTS / DTR Hardware Pins */}
         <div className="flex items-center gap-1 pl-1" style={{ borderLeft: '1px solid var(--border-subtle)' }}>

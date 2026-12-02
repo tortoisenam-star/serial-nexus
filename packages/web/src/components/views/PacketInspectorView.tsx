@@ -1,17 +1,97 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Bookmark,
+  CheckCircle2,
   Pause,
   Pin,
   PinOff,
   Play,
+  RotateCcw,
+  Rows2,
   Search,
   Trash2,
+  X,
 } from 'lucide-react';
 import type { ByteSpan, ByteSpanColorRole, PacketRecord } from '@serial-nexus/shared';
 import { api } from '../../api/client';
 import { useNexusStore } from '../../store/useNexusStore';
+
+type PacketColId = 't0' | 'time' | 't0Delta' | 'channel' | 'role' | 'summary' | 'hex' | 'crc';
+type ErrorFilterMode = 'all' | 'errors' | 'valid';
+
+const DEFAULT_COL_ORDER: PacketColId[] = [
+  't0',
+  'time',
+  't0Delta',
+  'channel',
+  'role',
+  'summary',
+  'hex',
+  'crc',
+];
+
+const DEFAULT_COL_WIDTHS: Record<PacketColId, number> = {
+  t0: 38,
+  time: 98,
+  t0Delta: 78,
+  channel: 120,
+  role: 78,
+  summary: 300,
+  hex: 200,
+  crc: 56,
+};
+
+const COL_LABELS: Record<PacketColId, string> = {
+  t0: 'T0',
+  time: '시각 / Δt',
+  t0Delta: 'T0 Δt',
+  channel: '채널',
+  role: '역할',
+  summary: '요약 (Decoded)',
+  hex: 'Hex',
+  crc: 'CRC',
+};
+
+const COL_PREFS_KEY = 'snx_packet_cols_v1';
+
+function loadColPrefs(): { order: PacketColId[]; widths: Record<PacketColId, number> } {
+  try {
+    const raw = localStorage.getItem(COL_PREFS_KEY);
+    if (!raw) return { order: [...DEFAULT_COL_ORDER], widths: { ...DEFAULT_COL_WIDTHS } };
+    const parsed = JSON.parse(raw) as {
+      order?: string[];
+      widths?: Partial<Record<PacketColId, number>>;
+    };
+    const validOrder: PacketColId[] = [];
+    if (Array.isArray(parsed.order)) {
+      for (const id of parsed.order) {
+        if ((DEFAULT_COL_ORDER as string[]).includes(id) && !validOrder.includes(id as PacketColId)) {
+          validOrder.push(id as PacketColId);
+        }
+      }
+    }
+    for (const id of DEFAULT_COL_ORDER) {
+      if (!validOrder.includes(id)) validOrder.push(id);
+    }
+    const widths: Record<PacketColId, number> = { ...DEFAULT_COL_WIDTHS };
+    if (parsed.widths && typeof parsed.widths === 'object') {
+      for (const id of DEFAULT_COL_ORDER) {
+        const w = parsed.widths[id];
+        if (typeof w === 'number' && Number.isFinite(w) && w >= 34 && w <= 900) {
+          widths[id] = Math.round(w);
+        }
+      }
+    }
+    return { order: validOrder, widths };
+  } catch {
+    return { order: [...DEFAULT_COL_ORDER], widths: { ...DEFAULT_COL_WIDTHS } };
+  }
+}
+
+function isErrorPacket(p: PacketRecord): boolean {
+  return !p.valid || p.checksumValid === false;
+}
 
 interface PacketInspectorViewProps {
   sessionId: string;
@@ -46,57 +126,113 @@ export const PacketInspectorView: React.FC<PacketInspectorViewProps> = ({
   const clearPacketsLocal = useNexusStore((s) => s.clearPacketsLocal);
 
   const [searchText, setSearchText] = useState('');
-  const [onlyErrors, setOnlyErrors] = useState(false);
+  const [errorFilter, setErrorFilter] = useState<ErrorFilterMode>('all');
   const [onlyBookmarked, setOnlyBookmarked] = useState(false);
+  const [splitSearchMode, setSplitSearchMode] = useState(true);
   const [hoveredSpanKey, setHoveredSpanKey] = useState<string | null>(null);
   const [hoveredByteIdx, setHoveredByteIdx] = useState<number | null>(null);
 
-  // Direct-manipulation 1:1 draggable inspector pane width
+  // Column order & widths (persisted in localStorage)
+  const initialCols = useMemo(() => loadColPrefs(), []);
+  const [colOrder, setColOrder] = useState<PacketColId[]>(initialCols.order);
+  const [colWidths, setColWidths] = useState<Record<PacketColId, number>>(initialCols.widths);
+  const [dragColId, setDragColId] = useState<PacketColId | null>(null);
+  const [dragOverColId, setDragOverColId] = useState<PacketColId | null>(null);
+  const colResizeRef = useRef<{ colId: PacketColId; startX: number; startW: number } | null>(null);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(COL_PREFS_KEY, JSON.stringify({ order: colOrder, widths: colWidths }));
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [colOrder, colWidths]);
+
+  const isCustomColLayout = useMemo(() => {
+    if (colOrder.some((id, i) => id !== DEFAULT_COL_ORDER[i])) return true;
+    return DEFAULT_COL_ORDER.some((id) => colWidths[id] !== DEFAULT_COL_WIDTHS[id]);
+  }, [colOrder, colWidths]);
+
+  const resetColumns = () => {
+    setColOrder([...DEFAULT_COL_ORDER]);
+    setColWidths({ ...DEFAULT_COL_WIDTHS });
+  };
+
+  const visibleCols = useMemo(() => {
+    return colOrder.filter((id) => {
+      if (id === 't0Delta' && anchorTimestampMs === null) return false;
+      if (id === 'channel' && sessionId !== 'UNIFIED') return false;
+      return true;
+    });
+  }, [colOrder, anchorTimestampMs, sessionId]);
+
+  const reorderCol = (fromId: PacketColId, toId: PacketColId) => {
+    if (fromId === toId) return;
+    setColOrder((prev) => {
+      const next = [...prev];
+      const fromIdx = next.indexOf(fromId);
+      const toIdx = next.indexOf(toId);
+      if (fromIdx === -1 || toIdx === -1) return prev;
+      next.splice(fromIdx, 1);
+      next.splice(toIdx, 0, fromId);
+      return next;
+    });
+  };
+
+  // Direct-manipulation 1:1 draggable inspector pane width & search drawer height
   const [inspectorWidth, setInspectorWidth] = useState(348);
   const dragRef = useRef<{ startX: number; startW: number } | null>(null);
+  const [searchPaneHeight, setSearchPaneHeight] = useState(260);
+  const searchDragRef = useRef<{ startY: number; startH: number } | null>(null);
 
   const sourceList = externalPackets ?? allPackets;
+  const hasActiveFilter = searchText.trim().length > 0 || errorFilter !== 'all' || onlyBookmarked;
 
-  const filteredPackets = useMemo(() => {
+  const basePackets = useMemo(() => {
     const allowedSet =
       sessionId === 'UNIFIED'
         ? new Set(ui.unifiedPortIds.length > 0 ? ui.unifiedPortIds : sessions.map((s) => s.id))
         : new Set([sessionId]);
 
+    return sourceList.filter((p) => (externalPackets ? true : allowedSet.has(p.sessionId)));
+  }, [sourceList, sessionId, ui.unifiedPortIds, sessions, externalPackets]);
+
+  const filteredPackets = useMemo(() => {
     const q = searchText.trim().toLowerCase();
-    return sourceList
-      .filter((p) => (externalPackets ? true : allowedSet.has(p.sessionId)))
-      .filter((p) => {
-        if (onlyErrors && p.valid && p.checksumValid !== false) return false;
-        if (onlyBookmarked && !p.bookmarked) return false;
-        if (q) {
-          return (
-            p.summary.toLowerCase().includes(q) ||
-            p.rawHex.toLowerCase().includes(q) ||
-            p.rawAscii.toLowerCase().includes(q) ||
-            p.portLabel.toLowerCase().includes(q)
-          );
-        }
-        return true;
-      });
-  }, [
-    sourceList,
-    sessionId,
-    ui.unifiedPortIds,
-    sessions,
-    externalPackets,
-    onlyErrors,
-    onlyBookmarked,
-    searchText,
-  ]);
+    if (!q && errorFilter === 'all' && !onlyBookmarked) return basePackets;
+    return basePackets.filter((p) => {
+      if (errorFilter === 'errors' && !isErrorPacket(p)) return false;
+      if (errorFilter === 'valid' && isErrorPacket(p)) return false;
+      if (onlyBookmarked && !p.bookmarked) return false;
+      if (q) {
+        return (
+          p.summary.toLowerCase().includes(q) ||
+          p.rawHex.toLowerCase().includes(q) ||
+          p.rawAscii.toLowerCase().includes(q) ||
+          p.portLabel.toLowerCase().includes(q)
+        );
+      }
+      return true;
+    });
+  }, [basePackets, errorFilter, onlyBookmarked, searchText]);
+
+  const mainDisplayPackets = hasActiveFilter && splitSearchMode ? basePackets : filteredPackets;
+  const showSplitSearchPane = hasActiveFilter && splitSearchMode;
 
   const selectedPacket = useMemo(() => {
     if (selectedPacketId) {
-      const hit = filteredPackets.find((p) => p.id === selectedPacketId);
+      const hit = basePackets.find((p) => p.id === selectedPacketId);
       if (hit) return hit;
     }
-    return filteredPackets[filteredPackets.length - 1] ?? null;
-  }, [filteredPackets, selectedPacketId]);
+    const fallbackList = showSplitSearchPane && filteredPackets.length > 0 ? filteredPackets : mainDisplayPackets;
+    return fallbackList[fallbackList.length - 1] ?? null;
+  }, [basePackets, filteredPackets, mainDisplayPackets, showSplitSearchPane, selectedPacketId]);
+
+  const clearAllFilters = () => {
+    setSearchText('');
+    setErrorFilter('all');
+    setOnlyBookmarked(false);
+  };
 
   const hexBytes = useMemo(() => {
     if (!selectedPacket) return [];
@@ -130,6 +266,253 @@ export const PacketInspectorView: React.FC<PacketInspectorViewProps> = ({
     }
   };
 
+  const renderPacketTable = (
+    rows: PacketRecord[],
+    keyPrefix: string,
+    emptyText: string,
+    compactHeader = false
+  ) => {
+    const totalTableWidth = visibleCols.reduce((acc, id) => acc + colWidths[id], 0);
+    return (
+      <table
+        className="text-left border-collapse text-xs table-fixed"
+        style={{ width: `${totalTableWidth}px`, minWidth: '100%' }}
+      >
+        <colgroup>
+          {visibleCols.map((colId) => (
+            <col key={colId} style={{ width: `${colWidths[colId]}px` }} />
+          ))}
+        </colgroup>
+        <thead
+          className="sticky top-0 z-10 snx-eyebrow"
+          style={{
+            background: 'var(--bg-subtle)',
+            borderBottom: '1px solid var(--border-subtle)',
+          }}
+        >
+          <tr>
+            {visibleCols.map((colId) => {
+              const isCenter = colId === 't0' || colId === 'crc';
+              const isDragTarget = dragOverColId === colId && dragColId !== colId;
+              return (
+                <th
+                  key={colId}
+                  draggable
+                  onDragStart={(e) => {
+                    setDragColId(colId);
+                    e.dataTransfer.effectAllowed = 'move';
+                    e.dataTransfer.setData('text/plain', colId);
+                  }}
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    e.dataTransfer.dropEffect = 'move';
+                    if (dragOverColId !== colId) setDragOverColId(colId);
+                  }}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    const from = (dragColId || e.dataTransfer.getData('text/plain')) as PacketColId;
+                    if (from) reorderCol(from, colId);
+                    setDragColId(null);
+                    setDragOverColId(null);
+                  }}
+                  onDragEnd={() => {
+                    setDragColId(null);
+                    setDragOverColId(null);
+                  }}
+                  title="드래그하여 열 순서 변경 · 우측 경계선 드래그로 너비 조절"
+                  className={`relative select-none cursor-grab active:cursor-grabbing ${
+                    compactHeader ? 'py-1.5 px-2' : 'py-2 px-2'
+                  } ${isCenter ? 'text-center' : ''}`}
+                  style={{
+                    opacity: dragColId === colId ? 0.45 : 1,
+                    boxShadow: isDragTarget ? 'inset 2px 0 0 var(--accent-signal)' : undefined,
+                  }}
+                >
+                  <span className="block truncate pr-1">{COL_LABELS[colId]}</span>
+                  <div
+                    draggable={false}
+                    onClick={(e) => e.stopPropagation()}
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      e.preventDefault();
+                      e.currentTarget.setPointerCapture(e.pointerId);
+                      colResizeRef.current = {
+                        colId,
+                        startX: e.clientX,
+                        startW: colWidths[colId],
+                      };
+                    }}
+                    onPointerMove={(e) => {
+                      if (!colResizeRef.current || colResizeRef.current.colId !== colId) return;
+                      const delta = e.clientX - colResizeRef.current.startX;
+                      const next = Math.max(34, Math.min(900, colResizeRef.current.startW + delta));
+                      setColWidths((prev) => ({ ...prev, [colId]: Math.round(next) }));
+                    }}
+                    onPointerUp={(e) => {
+                      if (colResizeRef.current?.colId === colId) {
+                        colResizeRef.current = null;
+                      }
+                      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                        e.currentTarget.releasePointerCapture(e.pointerId);
+                      }
+                    }}
+                    title="드래그하여 열 너비 조절"
+                    className="absolute right-0 top-0 bottom-0 w-2 cursor-col-resize hover:bg-blue-400/40 transition-colors"
+                  />
+                </th>
+              );
+            })}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.length === 0 && (
+            <tr>
+              <td
+                colSpan={visibleCols.length}
+                className={compactHeader ? 'py-8 text-center' : 'py-14 text-center'}
+                style={{ color: 'var(--text-muted)' }}
+              >
+                {emptyText}
+              </td>
+            </tr>
+          )}
+          {[...rows].reverse().slice(0, 350).map((p, idx, arr) => {
+            const isSelected = selectedPacket?.id === p.id;
+            const isAnchor = anchorPacketId === p.id;
+            const anchorDelta =
+              anchorTimestampMs !== null ? p.timestampMs - anchorTimestampMs : null;
+            const crossPortDelta =
+              idx < arr.length - 1 ? p.timestampMs - arr[idx + 1].timestampMs : p.deltaMs;
+
+            return (
+              <tr
+                key={`${keyPrefix}${p.id}`}
+                onClick={() => setSelectedPacketId(p.id)}
+                className="cursor-pointer snx-row-hover"
+                style={{
+                  borderBottom: '1px solid var(--border-subtle)',
+                  background: isSelected
+                    ? 'var(--bg-selected)'
+                    : p.bookmarked
+                      ? 'rgba(245, 158, 11, 0.06)'
+                      : 'transparent',
+                  boxShadow: isSelected
+                    ? 'inset 2.5px 0 0 var(--accent-signal)'
+                    : undefined,
+                }}
+              >
+                {visibleCols.map((colId) => {
+                  switch (colId) {
+                    case 't0':
+                      return (
+                        <td key={colId} className="py-1.5 px-2 text-center">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setAnchorPacket(isAnchor ? null : p);
+                            }}
+                            className="p-0.5 rounded snx-press"
+                            style={{
+                              color: isAnchor ? 'var(--accent-signal)' : 'var(--text-muted)',
+                              opacity: isAnchor ? 1 : 0.45,
+                            }}
+                            title="이 패킷을 기준 시간 T0로 고정"
+                          >
+                            <Pin className="w-3 h-3" />
+                          </button>
+                        </td>
+                      );
+                    case 'time':
+                      return (
+                        <td key={colId} className="py-1.5 px-2 mono whitespace-nowrap text-[11px] overflow-hidden">
+                          <div className="truncate">{formatTimeMs(p.timestampMs)}</div>
+                          <div className="text-[10px] truncate" style={{ color: 'var(--text-muted)' }}>
+                            +{sessionId === 'UNIFIED' ? crossPortDelta : p.deltaMs}ms
+                          </div>
+                        </td>
+                      );
+                    case 't0Delta':
+                      return (
+                        <td
+                          key={colId}
+                          className="py-1.5 px-2 mono whitespace-nowrap text-[11px] font-semibold truncate"
+                          style={{ color: 'var(--accent-signal)' }}
+                        >
+                          {isAnchor ? 'T0' : `${anchorDelta! >= 0 ? '+' : ''}${anchorDelta}ms`}
+                        </td>
+                      );
+                    case 'channel':
+                      return (
+                        <td key={colId} className="py-1.5 px-2 whitespace-nowrap overflow-hidden">
+                          <span
+                            className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-[10.5px] font-medium max-w-full"
+                            style={{
+                              background: 'var(--bg-subtle)',
+                              border: '1px solid var(--border-subtle)',
+                              color: 'var(--text-primary)',
+                            }}
+                          >
+                            <span
+                              className="w-1.5 h-1.5 rounded-full shrink-0"
+                              style={{ backgroundColor: p.portColor }}
+                            />
+                            <span className="truncate">{p.portLabel}</span>
+                          </span>
+                        </td>
+                      );
+                    case 'role':
+                      return (
+                        <td key={colId} className="py-1.5 px-2 whitespace-nowrap overflow-hidden">
+                          <RoleBadge pkt={p} />
+                        </td>
+                      );
+                    case 'summary':
+                      return (
+                        <td key={colId} className="py-1.5 px-2 truncate font-medium" title={p.summary}>
+                          {p.bookmarked && (
+                            <Bookmark className="w-3 h-3 inline mr-1 text-amber-400 fill-amber-400" />
+                          )}
+                          {p.summary}
+                        </td>
+                      );
+                    case 'hex':
+                      return (
+                        <td
+                          key={colId}
+                          className="py-1.5 px-2 mono text-[11px] truncate"
+                          style={{ color: 'var(--text-secondary)' }}
+                          title={p.rawHex}
+                        >
+                          {p.rawHex}
+                        </td>
+                      );
+                    case 'crc':
+                      return (
+                        <td key={colId} className="py-1.5 px-2 text-center whitespace-nowrap">
+                          {p.checksumValid === undefined ? (
+                            <span style={{ color: 'var(--text-muted)' }}>·</span>
+                          ) : p.checksumValid ? (
+                            <span className="mono text-[10.5px] font-semibold text-emerald-500">
+                              OK
+                            </span>
+                          ) : (
+                            <span className="mono text-[10.5px] font-semibold text-rose-500">
+                              ERR
+                            </span>
+                          )}
+                        </td>
+                      );
+                  }
+                })}
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    );
+  };
+
   return (
     <div className="flex flex-col h-full min-h-0 gap-2">
       {/* Compact Filter Toolbar */}
@@ -151,10 +534,10 @@ export const PacketInspectorView: React.FC<PacketInspectorViewProps> = ({
 
           <button
             type="button"
-            onClick={() => setOnlyErrors((v) => !v)}
+            onClick={() => setErrorFilter((v) => (v === 'errors' ? 'all' : 'errors'))}
             className="snx-btn px-2.5 py-1 text-xs"
             style={
-              onlyErrors
+              errorFilter === 'errors'
                 ? {
                     background: 'rgba(244, 63, 94, 0.14)',
                     borderColor: 'rgba(244, 63, 94, 0.45)',
@@ -164,6 +547,24 @@ export const PacketInspectorView: React.FC<PacketInspectorViewProps> = ({
             }
           >
             <AlertTriangle className="w-3.5 h-3.5" /> 오류만
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setErrorFilter((v) => (v === 'valid' ? 'all' : 'valid'))}
+            className="snx-btn px-2.5 py-1 text-xs"
+            style={
+              errorFilter === 'valid'
+                ? {
+                    background: 'rgba(16, 185, 129, 0.14)',
+                    borderColor: 'rgba(16, 185, 129, 0.45)',
+                    color: '#34d399',
+                  }
+                : undefined
+            }
+            title="체크섬/프레임 오류가 없는 정상 패킷만 표시"
+          >
+            <CheckCircle2 className="w-3.5 h-3.5" /> 정상만
           </button>
 
           <button
@@ -183,6 +584,39 @@ export const PacketInspectorView: React.FC<PacketInspectorViewProps> = ({
             <Bookmark className="w-3.5 h-3.5" /> 북마크만
           </button>
 
+          <button
+            type="button"
+            onClick={() => setSplitSearchMode((v) => !v)}
+            className="snx-btn px-2.5 py-1 text-xs"
+            style={
+              splitSearchMode
+                ? {
+                    background: 'rgba(59, 130, 246, 0.14)',
+                    borderColor: 'rgba(59, 130, 246, 0.4)',
+                    color: 'var(--accent-signal)',
+                  }
+                : undefined
+            }
+            title={
+              splitSearchMode
+                ? '검색/필터 결과를 하단 별도 패널에 표시 (상단 실시간 모니터링 유지)'
+                : '메인 패킷 목록에서 직접 필터링'
+            }
+          >
+            <Rows2 className="w-3.5 h-3.5" /> {splitSearchMode ? '검색 분리창' : '직접 필터'}
+          </button>
+
+          {hasActiveFilter && (
+            <button
+              type="button"
+              onClick={clearAllFilters}
+              className="snx-btn px-2 py-1 text-xs"
+              title="검색 및 필터 초기화"
+            >
+              <X className="w-3.5 h-3.5" /> 초기화
+            </button>
+          )}
+
           {anchorTimestampMs !== null && (
             <button
               type="button"
@@ -201,8 +635,21 @@ export const PacketInspectorView: React.FC<PacketInspectorViewProps> = ({
         </div>
 
         <div className="flex items-center gap-2 text-xs">
+          {isCustomColLayout && (
+            <button
+              type="button"
+              onClick={resetColumns}
+              className="snx-btn px-2 py-1 text-xs"
+              title="열 순서와 너비를 기본값으로 복원"
+            >
+              <RotateCcw className="w-3 h-3" /> 열 초기화
+            </button>
+          )}
+
           <span className="mono text-[11px]" style={{ color: 'var(--text-muted)' }}>
-            {filteredPackets.length} pkts
+            {hasActiveFilter
+              ? `${filteredPackets.length} / ${basePackets.length} pkts`
+              : `${basePackets.length} pkts`}
           </span>
           {!externalPackets && (
             <>
@@ -243,144 +690,104 @@ export const PacketInspectorView: React.FC<PacketInspectorViewProps> = ({
         </div>
       </div>
 
-      {/* Resizable Packet Stream + Logic-Analyzer Dissector */}
+      {/* Resizable Packet Stream + Optional Split Search Drawer + Logic-Analyzer Dissector */}
       <div className="flex-1 min-h-0 flex flex-col lg:flex-row gap-0">
-        {/* Packet Table */}
-        <div className="snx-panel flex-1 min-w-0 min-h-0 overflow-auto rounded-xl">
-          <table className="w-full text-left border-collapse text-xs">
-            <thead
-              className="sticky top-0 z-10 snx-eyebrow"
-              style={{
-                background: 'var(--bg-subtle)',
-                borderBottom: '1px solid var(--border-subtle)',
-              }}
-            >
-              <tr>
-                <th className="py-2 px-2 w-7 text-center">T0</th>
-                <th className="py-2 px-2">시각 / Δt</th>
-                {anchorTimestampMs !== null && <th className="py-2 px-2">T0 Δt</th>}
-                {sessionId === 'UNIFIED' && <th className="py-2 px-2">채널</th>}
-                <th className="py-2 px-2">역할</th>
-                <th className="py-2 px-2">요약 (Decoded)</th>
-                <th className="py-2 px-2">Hex</th>
-                <th className="py-2 px-2 text-center">CRC</th>
-              </tr>
-            </thead>
-            <tbody>
-              {filteredPackets.length === 0 && (
-                <tr>
-                  <td colSpan={8} className="py-14 text-center" style={{ color: 'var(--text-muted)' }}>
-                    표시할 패킷이 없습니다.
-                  </td>
-                </tr>
-              )}
-              {[...filteredPackets].reverse().slice(0, 350).map((p, idx, arr) => {
-                const isSelected = selectedPacket?.id === p.id;
-                const isAnchor = anchorPacketId === p.id;
-                const anchorDelta =
-                  anchorTimestampMs !== null ? p.timestampMs - anchorTimestampMs : null;
-                const crossPortDelta =
-                  idx < arr.length - 1 ? p.timestampMs - arr[idx + 1].timestampMs : p.deltaMs;
+        {/* Left Column: Live Packet Stream + Docked Search Results Pane */}
+        <div className="flex-1 min-w-0 min-h-0 flex flex-col gap-0">
+          {/* Main Live Packet Table */}
+          <div className="snx-panel flex-1 min-w-0 min-h-0 overflow-auto rounded-xl">
+            {renderPacketTable(mainDisplayPackets, '', '표시할 패킷이 없습니다.', false)}
+          </div>
 
-                return (
-                  <tr
-                    key={p.id}
-                    onClick={() => setSelectedPacketId(p.id)}
-                    className="cursor-pointer snx-row-hover"
-                    style={{
-                      borderBottom: '1px solid var(--border-subtle)',
-                      background: isSelected
-                        ? 'var(--bg-selected)'
-                        : p.bookmarked
-                          ? 'rgba(245, 158, 11, 0.06)'
-                          : 'transparent',
-                      boxShadow: isSelected
-                        ? 'inset 2.5px 0 0 var(--accent-signal)'
-                        : undefined,
-                    }}
-                  >
-                    <td className="py-1.5 px-2 text-center">
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setAnchorPacket(isAnchor ? null : p);
-                        }}
-                        className="p-0.5 rounded snx-press"
-                        style={{
-                          color: isAnchor ? 'var(--accent-signal)' : 'var(--text-muted)',
-                          opacity: isAnchor ? 1 : 0.45,
-                        }}
-                        title="이 패킷을 기준 시간 T0로 고정"
-                      >
-                        <Pin className="w-3 h-3" />
-                      </button>
-                    </td>
-                    <td className="py-1.5 px-2 mono whitespace-nowrap text-[11px]">
-                      <div>{formatTimeMs(p.timestampMs)}</div>
-                      <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
-                        +{sessionId === 'UNIFIED' ? crossPortDelta : p.deltaMs}ms
-                      </div>
-                    </td>
-                    {anchorTimestampMs !== null && (
-                      <td
-                        className="py-1.5 px-2 mono whitespace-nowrap text-[11px] font-semibold"
-                        style={{ color: 'var(--accent-signal)' }}
-                      >
-                        {isAnchor ? 'T0' : `${anchorDelta! >= 0 ? '+' : ''}${anchorDelta}ms`}
-                      </td>
-                    )}
-                    {sessionId === 'UNIFIED' && (
-                      <td className="py-1.5 px-2 whitespace-nowrap">
-                        <span
-                          className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-[10.5px] font-medium"
-                          style={{
-                            background: 'var(--bg-subtle)',
-                            border: '1px solid var(--border-subtle)',
-                            color: 'var(--text-primary)',
-                          }}
-                        >
-                          <span
-                            className="w-1.5 h-1.5 rounded-full shrink-0"
-                            style={{ backgroundColor: p.portColor }}
-                          />
-                          {p.portLabel}
+          {/* Docked Search / Filter Results Panel (keeps live stream uninterrupted above) */}
+          {showSplitSearchPane && (
+            <>
+              <div
+                role="separator"
+                aria-orientation="horizontal"
+                title="드래그하여 검색 결과 패널 높이 조절"
+                onPointerDown={(e) => {
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                  searchDragRef.current = { startY: e.clientY, startH: searchPaneHeight };
+                }}
+                onPointerMove={(e) => {
+                  if (!searchDragRef.current) return;
+                  const delta = searchDragRef.current.startY - e.clientY;
+                  const next = Math.max(120, Math.min(540, searchDragRef.current.startH + delta));
+                  setSearchPaneHeight(next);
+                }}
+                onPointerUp={() => {
+                  searchDragRef.current = null;
+                }}
+                className="h-2.5 shrink-0 cursor-row-resize flex items-center justify-center group"
+              >
+                <div
+                  className="h-[2px] w-12 rounded-full transition-colors group-hover:bg-zinc-400/70"
+                  style={{ background: 'var(--border-strong)' }}
+                />
+              </div>
+
+              <div
+                className="snx-panel shrink-0 min-h-0 flex flex-col rounded-xl overflow-hidden"
+                style={{
+                  height: `${searchPaneHeight}px`,
+                  borderColor: 'rgba(59, 130, 246, 0.35)',
+                }}
+              >
+                <div
+                  className="px-3 py-1.5 flex items-center justify-between gap-2 shrink-0 text-xs"
+                  style={{
+                    background: 'var(--bg-subtle)',
+                    borderBottom: '1px solid var(--border-subtle)',
+                  }}
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Search className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent-signal)' }} />
+                    <span className="font-semibold truncate">
+                      검색 / 필터 결과
+                      {searchText.trim() && (
+                        <span className="ml-1.5 mono font-normal" style={{ color: 'var(--accent-signal)' }}>
+                          "{searchText.trim()}"
                         </span>
-                      </td>
-                    )}
-                    <td className="py-1.5 px-2 whitespace-nowrap">
-                      <RoleBadge pkt={p} />
-                    </td>
-                    <td className="py-1.5 px-2 max-w-[220px] truncate font-medium">
-                      {p.bookmarked && (
-                        <Bookmark className="w-3 h-3 inline mr-1 text-amber-400 fill-amber-400" />
                       )}
-                      {p.summary}
-                    </td>
-                    <td
-                      className="py-1.5 px-2 mono text-[11px] max-w-[130px] truncate"
-                      style={{ color: 'var(--text-secondary)' }}
+                      {errorFilter === 'errors' && (
+                        <span className="ml-1.5 px-1.5 py-0.5 rounded text-[10px] bg-rose-500/15 text-rose-400">
+                          오류만
+                        </span>
+                      )}
+                      {errorFilter === 'valid' && (
+                        <span className="ml-1.5 px-1.5 py-0.5 rounded text-[10px] bg-emerald-500/15 text-emerald-400">
+                          정상만
+                        </span>
+                      )}
+                      {onlyBookmarked && (
+                        <span className="ml-1.5 px-1.5 py-0.5 rounded text-[10px] bg-amber-500/15 text-amber-400">
+                          북마크만
+                        </span>
+                      )}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <span className="mono text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                      {filteredPackets.length}건 일치
+                    </span>
+                    <button
+                      type="button"
+                      onClick={clearAllFilters}
+                      className="snx-btn p-1"
+                      title="검색 결과 패널 닫기 및 필터 초기화"
                     >
-                      {p.rawHex}
-                    </td>
-                    <td className="py-1.5 px-2 text-center">
-                      {p.checksumValid === undefined ? (
-                        <span style={{ color: 'var(--text-muted)' }}>·</span>
-                      ) : p.checksumValid ? (
-                        <span className="mono text-[10.5px] font-semibold text-emerald-500">
-                          OK
-                        </span>
-                      ) : (
-                        <span className="mono text-[10.5px] font-semibold text-rose-500">
-                          ERR
-                        </span>
-                      )}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+                      <X className="w-3 h-3" />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex-1 min-h-0 overflow-auto">
+                  {renderPacketTable(filteredPackets, 'flt_', '조건에 일치하는 패킷이 없습니다.', true)}
+                </div>
+              </div>
+            </>
+          )}
         </div>
 
         {/* 1:1 Pointer-Captured Draggable Resizer */}
