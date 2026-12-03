@@ -2,7 +2,11 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Bookmark,
+  Check,
   CheckCircle2,
+  Copy,
+  PanelRightClose,
+  PanelRightOpen,
   Pause,
   Pin,
   PinOff,
@@ -10,12 +14,26 @@ import {
   RotateCcw,
   Rows2,
   Search,
+  Table2,
+  Terminal,
   Trash2,
   X,
 } from 'lucide-react';
 import type { ByteSpan, ByteSpanColorRole, PacketRecord } from '@serial-nexus/shared';
 import { api } from '../../api/client';
 import { useNexusStore } from '../../store/useNexusStore';
+import {
+  compileHighlightRules,
+  compilePattern,
+  loadHighlightRules,
+  packetMatchesMatcher,
+  resolveLineHighlight,
+  saveHighlightRules,
+  tokenizeHighlights,
+  type CompiledHighlightRule,
+  type HighlightRule,
+} from '../../utils/logHighlight';
+import { HighlightRulesPopover } from '../HighlightRulesPopover';
 
 type PacketColId = 't0' | 'time' | 't0Delta' | 'channel' | 'role' | 'summary' | 'hex' | 'crc';
 type ErrorFilterMode = 'all' | 'errors' | 'valid';
@@ -126,11 +144,40 @@ export const PacketInspectorView: React.FC<PacketInspectorViewProps> = ({
   const clearPacketsLocal = useNexusStore((s) => s.clearPacketsLocal);
 
   const [searchText, setSearchText] = useState('');
+  const [searchCase, setSearchCase] = useState(false);
+  const [searchWholeWord, setSearchWholeWord] = useState(false);
+  const [searchRegex, setSearchRegex] = useState(false);
   const [errorFilter, setErrorFilter] = useState<ErrorFilterMode>('all');
   const [onlyBookmarked, setOnlyBookmarked] = useState(false);
   const [splitSearchMode, setSplitSearchMode] = useState(true);
+  const [viewMode, setViewMode] = useState<'table' | 'log'>('table');
+  const [logShowTime, setLogShowTime] = useState(true);
+  const [logShowSummary, setLogShowSummary] = useState(true);
+  const [logShowHex, setLogShowHex] = useState(true);
+  const [logShowAscii, setLogShowAscii] = useState(false);
+  const [copiedFeedback, setCopiedFeedback] = useState(false);
+  const [highlightRules, setHighlightRules] = useState<HighlightRule[]>(() => loadHighlightRules());
   const [hoveredSpanKey, setHoveredSpanKey] = useState<string | null>(null);
   const [hoveredByteIdx, setHoveredByteIdx] = useState<number | null>(null);
+
+  useEffect(() => {
+    saveHighlightRules(highlightRules);
+  }, [highlightRules]);
+
+  const compiledHighlightRules = useMemo(
+    () => compileHighlightRules(highlightRules),
+    [highlightRules]
+  );
+
+  const searchMatcher = useMemo(
+    () =>
+      compilePattern(searchText, {
+        caseSensitive: searchCase,
+        wholeWord: searchWholeWord,
+        isRegex: searchRegex,
+      }),
+    [searchText, searchCase, searchWholeWord, searchRegex]
+  );
 
   // Column order & widths (persisted in localStorage)
   const initialCols = useMemo(() => loadColPrefs(), []);
@@ -180,6 +227,21 @@ export const PacketInspectorView: React.FC<PacketInspectorViewProps> = ({
   };
 
   // Direct-manipulation 1:1 draggable inspector pane width & search drawer height
+  const [inspectorOpen, setInspectorOpen] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem('snx_inspector_open_v1');
+      return saved === null ? true : saved === 'true';
+    } catch {
+      return true;
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem('snx_inspector_open_v1', String(inspectorOpen));
+    } catch {
+      // ignore storage errors
+    }
+  }, [inspectorOpen]);
   const [inspectorWidth, setInspectorWidth] = useState(348);
   const dragRef = useRef<{ startX: number; startW: number } | null>(null);
   const [searchPaneHeight, setSearchPaneHeight] = useState(260);
@@ -198,23 +260,19 @@ export const PacketInspectorView: React.FC<PacketInspectorViewProps> = ({
   }, [sourceList, sessionId, ui.unifiedPortIds, sessions, externalPackets]);
 
   const filteredPackets = useMemo(() => {
-    const q = searchText.trim().toLowerCase();
-    if (!q && errorFilter === 'all' && !onlyBookmarked) return basePackets;
+    const hasSearch = searchText.trim().length > 0;
+    if (!hasSearch && errorFilter === 'all' && !onlyBookmarked) return basePackets;
     return basePackets.filter((p) => {
       if (errorFilter === 'errors' && !isErrorPacket(p)) return false;
       if (errorFilter === 'valid' && isErrorPacket(p)) return false;
       if (onlyBookmarked && !p.bookmarked) return false;
-      if (q) {
-        return (
-          p.summary.toLowerCase().includes(q) ||
-          p.rawHex.toLowerCase().includes(q) ||
-          p.rawAscii.toLowerCase().includes(q) ||
-          p.portLabel.toLowerCase().includes(q)
-        );
+      if (hasSearch) {
+        if (searchMatcher.error) return false;
+        return packetMatchesMatcher(p, searchMatcher.regex);
       }
       return true;
     });
-  }, [basePackets, errorFilter, onlyBookmarked, searchText]);
+  }, [basePackets, errorFilter, onlyBookmarked, searchText, searchMatcher]);
 
   const mainDisplayPackets = hasActiveFilter && splitSearchMode ? basePackets : filteredPackets;
   const showSplitSearchPane = hasActiveFilter && splitSearchMode;
@@ -379,6 +437,7 @@ export const PacketInspectorView: React.FC<PacketInspectorViewProps> = ({
           {[...rows].reverse().slice(0, 350).map((p, idx, arr) => {
             const isSelected = selectedPacket?.id === p.id;
             const isAnchor = anchorPacketId === p.id;
+            const lineHighlight = resolveLineHighlight(p, compiledHighlightRules);
             const anchorDelta =
               anchorTimestampMs !== null ? p.timestampMs - anchorTimestampMs : null;
             const crossPortDelta =
@@ -396,6 +455,7 @@ export const PacketInspectorView: React.FC<PacketInspectorViewProps> = ({
                     : p.bookmarked
                       ? 'rgba(245, 158, 11, 0.06)'
                       : 'transparent',
+                  color: lineHighlight ? lineHighlight.lineText : undefined,
                   boxShadow: isSelected
                     ? 'inset 2.5px 0 0 var(--accent-signal)'
                     : undefined,
@@ -469,22 +529,34 @@ export const PacketInspectorView: React.FC<PacketInspectorViewProps> = ({
                       );
                     case 'summary':
                       return (
-                        <td key={colId} className="py-1.5 px-2 truncate font-medium" title={p.summary}>
+                        <td
+                          key={colId}
+                          className="py-1.5 px-2 truncate font-medium select-text"
+                          title={p.summary}
+                        >
                           {p.bookmarked && (
                             <Bookmark className="w-3 h-3 inline mr-1 text-amber-400 fill-amber-400" />
                           )}
-                          {p.summary}
+                          <HighlightedText
+                            text={p.summary}
+                            rules={compiledHighlightRules}
+                            searchRegex={searchMatcher.regex}
+                          />
                         </td>
                       );
                     case 'hex':
                       return (
                         <td
                           key={colId}
-                          className="py-1.5 px-2 mono text-[11px] truncate"
-                          style={{ color: 'var(--text-secondary)' }}
+                          className="py-1.5 px-2 mono text-[11px] truncate select-text"
+                          style={{ color: lineHighlight ? lineHighlight.lineText : 'var(--text-secondary)' }}
                           title={p.rawHex}
                         >
-                          {p.rawHex}
+                          <HighlightedText
+                            text={p.rawHex}
+                            rules={compiledHighlightRules}
+                            searchRegex={searchMatcher.regex}
+                          />
                         </td>
                       );
                     case 'crc':
@@ -513,24 +585,144 @@ export const PacketInspectorView: React.FC<PacketInspectorViewProps> = ({
     );
   };
 
+  const formatPacketAsLogLine = (p: PacketRecord): string => {
+    const parts: string[] = [];
+    if (logShowTime) parts.push(`[${formatTimeMs(p.timestampMs)}]`);
+    if (sessionId === 'UNIFIED') parts.push(`[${p.portLabel}]`);
+    parts.push(p.origin === 'LOCAL_TX' ? 'TX >' : 'RX <');
+    if (logShowSummary) parts.push(p.summary);
+    if (logShowHex) parts.push(logShowSummary ? `| ${p.rawHex}` : p.rawHex);
+    if (logShowAscii && p.rawAscii) parts.push(`| ${p.rawAscii}`);
+    return parts.join(' ');
+  };
+
+  const handleCopyList = async (list: PacketRecord[]) => {
+    const lines = [...list].reverse().slice(0, 350).map(formatPacketAsLogLine);
+    try {
+      await navigator.clipboard.writeText(lines.join('\n'));
+      setCopiedFeedback(true);
+      setTimeout(() => setCopiedFeedback(false), 1500);
+    } catch {
+      // clipboard blocked
+    }
+  };
+
+  const renderLogView = (rows: PacketRecord[], keyPrefix: string, emptyText: string) => {
+    const visible = [...rows].reverse().slice(0, 350);
+    if (visible.length === 0) {
+      return (
+        <div className="py-12 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
+          {emptyText}
+        </div>
+      );
+    }
+    return (
+      <div className="mono text-[11.5px] leading-[1.55] p-2 select-text font-normal">
+        {visible.map((p) => {
+          const isSelected = selectedPacket?.id === p.id;
+          const lineHighlight = resolveLineHighlight(p, compiledHighlightRules);
+          const lineText = formatPacketAsLogLine(p);
+          return (
+            <div
+              key={`${keyPrefix}log_${p.id}`}
+              onClick={() => setSelectedPacketId(p.id)}
+              className="px-2 py-0.5 rounded whitespace-pre-wrap break-all cursor-text transition-colors"
+              style={{
+                background: isSelected ? 'var(--bg-selected)' : 'transparent',
+                color: lineHighlight ? lineHighlight.lineText : 'var(--text-primary)',
+                boxShadow: isSelected
+                  ? 'inset 2.5px 0 0 var(--accent-signal)'
+                  : undefined,
+              }}
+            >
+              <HighlightedText
+                text={lineText}
+                rules={compiledHighlightRules}
+                searchRegex={searchMatcher.regex}
+              />
+            </div>
+          );
+        })}
+      </div>
+    );
+  };
+
   return (
     <div className="flex flex-col h-full min-h-0 gap-2">
       {/* Compact Filter Toolbar */}
       <div className="snx-panel rounded-xl px-3 py-1.5 flex flex-wrap items-center justify-between gap-2 shrink-0">
         <div className="flex flex-wrap items-center gap-1.5">
-          <div className="relative">
-            <Search
-              className="w-3.5 h-3.5 absolute left-2.5 top-2"
-              style={{ color: 'var(--text-muted)' }}
-            />
-            <input
-              type="text"
-              value={searchText}
-              onChange={(e) => setSearchText(e.target.value)}
-              placeholder="Hex / ASCII / 요약 검색..."
-              className="snx-input pl-8 pr-3 py-1 text-xs rounded-lg w-52"
-            />
+          {/* Search + Aa / |ab| / .* options */}
+          <div className="flex items-center gap-1">
+            <div className="relative">
+              <Search
+                className="w-3.5 h-3.5 absolute left-2.5 top-2"
+                style={{ color: searchMatcher.error ? '#fb7185' : 'var(--text-muted)' }}
+              />
+              <input
+                type="text"
+                value={searchText}
+                onChange={(e) => setSearchText(e.target.value)}
+                placeholder="Hex / ASCII / 요약 검색..."
+                title={searchMatcher.error ? `정규식 오류: ${searchMatcher.error}` : '검색어 입력'}
+                className="snx-input pl-8 pr-2.5 py-1 text-xs rounded-lg w-48"
+                style={searchMatcher.error ? { borderColor: '#f43f5e' } : undefined}
+              />
+            </div>
+            <button
+              type="button"
+              onClick={() => setSearchCase((v) => !v)}
+              className="snx-btn px-1.5 py-1 mono text-[10.5px]"
+              style={
+                searchCase
+                  ? {
+                      background: 'rgba(59, 130, 246, 0.16)',
+                      borderColor: 'rgba(59, 130, 246, 0.45)',
+                      color: 'var(--accent-signal)',
+                    }
+                  : undefined
+              }
+              title="대소문자 구분 (Aa)"
+            >
+              Aa
+            </button>
+            <button
+              type="button"
+              onClick={() => setSearchWholeWord((v) => !v)}
+              className="snx-btn px-1.5 py-1 mono text-[10.5px]"
+              style={
+                searchWholeWord
+                  ? {
+                      background: 'rgba(59, 130, 246, 0.16)',
+                      borderColor: 'rgba(59, 130, 246, 0.45)',
+                      color: 'var(--accent-signal)',
+                    }
+                  : undefined
+              }
+              title="단어 단위 일치 (|ab|)"
+            >
+              |ab|
+            </button>
+            <button
+              type="button"
+              onClick={() => setSearchRegex((v) => !v)}
+              className="snx-btn px-1.5 py-1 mono text-[10.5px]"
+              style={
+                searchRegex
+                  ? {
+                      background: 'rgba(59, 130, 246, 0.16)',
+                      borderColor: 'rgba(59, 130, 246, 0.45)',
+                      color: 'var(--accent-signal)',
+                    }
+                  : undefined
+              }
+              title="정규식 검색 (.*)"
+            >
+              .*
+            </button>
           </div>
+
+          <HighlightRulesPopover rules={highlightRules} onChange={setHighlightRules} />
 
           <button
             type="button"
@@ -634,8 +826,83 @@ export const PacketInspectorView: React.FC<PacketInspectorViewProps> = ({
           )}
         </div>
 
-        <div className="flex items-center gap-2 text-xs">
-          {isCustomColLayout && (
+        <div className="flex flex-wrap items-center gap-1.5 text-xs">
+          {/* Table vs Terminal Log View Switch */}
+          <div
+            className="inline-flex rounded-lg p-0.5"
+            style={{ background: 'var(--bg-subtle)', border: '1px solid var(--border-subtle)' }}
+          >
+            <button
+              type="button"
+              onClick={() => setViewMode('table')}
+              className="px-2 py-0.5 rounded-md inline-flex items-center gap-1 text-[11px] font-medium"
+              style={
+                viewMode === 'table'
+                  ? { background: 'var(--bg-elevated)', color: 'var(--text-primary)' }
+                  : { color: 'var(--text-muted)' }
+              }
+              title="컬럼 테이블 보기"
+            >
+              <Table2 className="w-3 h-3" /> 테이블
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('log')}
+              className="px-2 py-0.5 rounded-md inline-flex items-center gap-1 text-[11px] font-medium"
+              style={
+                viewMode === 'log'
+                  ? { background: 'var(--bg-elevated)', color: 'var(--text-primary)' }
+                  : { color: 'var(--text-muted)' }
+              }
+              title="드래그 복사에 최적화된 터미널 로그 보기"
+            >
+              <Terminal className="w-3 h-3" /> 로그
+            </button>
+          </div>
+
+          {viewMode === 'log' && (
+            <div className="inline-flex items-center gap-1">
+              {[
+                { label: '시각', val: logShowTime, set: setLogShowTime },
+                { label: '요약', val: logShowSummary, set: setLogShowSummary },
+                { label: 'HEX', val: logShowHex, set: setLogShowHex },
+                { label: 'ASCII', val: logShowAscii, set: setLogShowAscii },
+              ].map((opt) => (
+                <button
+                  key={opt.label}
+                  type="button"
+                  onClick={() => opt.set((v) => !v)}
+                  className="snx-btn px-1.5 py-0.5 text-[10.5px]"
+                  style={
+                    opt.val
+                      ? { borderColor: 'var(--border-strong)', color: 'var(--text-primary)' }
+                      : { color: 'var(--text-muted)', opacity: 0.5 }
+                  }
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          )}
+
+          <button
+            type="button"
+            onClick={() => void handleCopyList(showSplitSearchPane ? filteredPackets : mainDisplayPackets)}
+            className="snx-btn px-2 py-1 text-xs"
+            title="표시 중인 로그를 텍스트로 클립보드 복사"
+          >
+            {copiedFeedback ? (
+              <>
+                <Check className="w-3.5 h-3.5 text-emerald-400" /> 복사됨
+              </>
+            ) : (
+              <>
+                <Copy className="w-3.5 h-3.5" /> 복사
+              </>
+            )}
+          </button>
+
+          {viewMode === 'table' && isCustomColLayout && (
             <button
               type="button"
               onClick={resetColumns}
@@ -687,6 +954,31 @@ export const PacketInspectorView: React.FC<PacketInspectorViewProps> = ({
               </button>
             </>
           )}
+
+          <button
+            type="button"
+            onClick={() => setInspectorOpen((v) => !v)}
+            className="snx-btn px-2 py-1 text-xs"
+            style={
+              inspectorOpen
+                ? {
+                    borderColor: 'var(--border-strong)',
+                    color: 'var(--text-primary)',
+                  }
+                : { color: 'var(--text-muted)' }
+            }
+            title={inspectorOpen ? '우측 패킷 해독 패널 접기' : '우측 패킷 해독 패널 펼치기'}
+          >
+            {inspectorOpen ? (
+              <>
+                <PanelRightClose className="w-3.5 h-3.5" /> 해독
+              </>
+            ) : (
+              <>
+                <PanelRightOpen className="w-3.5 h-3.5" /> 해독
+              </>
+            )}
+          </button>
         </div>
       </div>
 
@@ -694,9 +986,11 @@ export const PacketInspectorView: React.FC<PacketInspectorViewProps> = ({
       <div className="flex-1 min-h-0 flex flex-col lg:flex-row gap-0">
         {/* Left Column: Live Packet Stream + Docked Search Results Pane */}
         <div className="flex-1 min-w-0 min-h-0 flex flex-col gap-0">
-          {/* Main Live Packet Table */}
+          {/* Main Live Packet Table / Terminal Log */}
           <div className="snx-panel flex-1 min-w-0 min-h-0 overflow-auto rounded-xl">
-            {renderPacketTable(mainDisplayPackets, '', '표시할 패킷이 없습니다.', false)}
+            {viewMode === 'log'
+              ? renderLogView(mainDisplayPackets, '', '표시할 패킷이 없습니다.')
+              : renderPacketTable(mainDisplayPackets, '', '표시할 패킷이 없습니다.', false)}
           </div>
 
           {/* Docked Search / Filter Results Panel (keeps live stream uninterrupted above) */}
@@ -783,65 +1077,92 @@ export const PacketInspectorView: React.FC<PacketInspectorViewProps> = ({
                 </div>
 
                 <div className="flex-1 min-h-0 overflow-auto">
-                  {renderPacketTable(filteredPackets, 'flt_', '조건에 일치하는 패킷이 없습니다.', true)}
+                  {viewMode === 'log'
+                    ? renderLogView(filteredPackets, 'flt_', '조건에 일치하는 패킷이 없습니다.')
+                    : renderPacketTable(filteredPackets, 'flt_', '조건에 일치하는 패킷이 없습니다.', true)}
                 </div>
               </div>
             </>
           )}
         </div>
 
-        {/* 1:1 Pointer-Captured Draggable Resizer */}
-        <div
-          role="separator"
-          aria-orientation="vertical"
-          title="드래그하여 패킷 해독 패널 너비 조절"
-          onPointerDown={(e) => {
-            e.currentTarget.setPointerCapture(e.pointerId);
-            dragRef.current = { startX: e.clientX, startW: inspectorWidth };
-          }}
-          onPointerMove={(e) => {
-            if (!dragRef.current) return;
-            const delta = dragRef.current.startX - e.clientX;
-            const next = Math.max(270, Math.min(560, dragRef.current.startW + delta));
-            setInspectorWidth(next);
-          }}
-          onPointerUp={() => {
-            dragRef.current = null;
-          }}
-          className="hidden lg:flex w-2.5 shrink-0 cursor-col-resize items-center justify-center group"
-        >
-          <div
-            className="w-[2px] h-10 rounded-full transition-colors group-hover:bg-zinc-400/70"
-            style={{ background: 'var(--border-strong)' }}
-          />
-        </div>
-
-        {/* Logic-Analyzer ByteSpan Inspector */}
-        <div
-          className="snx-panel shrink-0 min-h-0 flex flex-col rounded-xl p-3.5 overflow-auto mt-2 lg:mt-0"
-          style={{ width: undefined, maxWidth: '100%', flexBasis: `${inspectorWidth}px` }}
-        >
-          {!selectedPacket ? (
-            <div className="m-auto text-xs" style={{ color: 'var(--text-muted)' }}>
-              패킷을 선택하면 바이트 구조와 필드가 표시됩니다.
+        {/* 1:1 Pointer-Captured Draggable Resizer & Logic-Analyzer ByteSpan Inspector */}
+        {inspectorOpen && (
+          <>
+            <div
+              role="separator"
+              aria-orientation="vertical"
+              title="드래그하여 패킷 해독 패널 너비 조절"
+              onPointerDown={(e) => {
+                e.currentTarget.setPointerCapture(e.pointerId);
+                dragRef.current = { startX: e.clientX, startW: inspectorWidth };
+              }}
+              onPointerMove={(e) => {
+                if (!dragRef.current) return;
+                const delta = dragRef.current.startX - e.clientX;
+                const next = Math.max(270, Math.min(560, dragRef.current.startW + delta));
+                setInspectorWidth(next);
+              }}
+              onPointerUp={() => {
+                dragRef.current = null;
+              }}
+              className="hidden lg:flex w-2.5 shrink-0 cursor-col-resize items-center justify-center group"
+            >
+              <div
+                className="w-[2px] h-10 rounded-full transition-colors group-hover:bg-zinc-400/70"
+                style={{ background: 'var(--border-strong)' }}
+              />
             </div>
-          ) : (
-            <div className="flex flex-col gap-3.5">
-              <div>
-                <div className="flex items-center justify-between text-xs mb-1.5">
-                  <span className="font-semibold flex items-center gap-1.5">
-                    <span
-                      className="w-2 h-2 rounded-full"
-                      style={{ backgroundColor: selectedPacket.portColor }}
-                    />
-                    #{selectedPacket.seq} · {selectedPacket.protocolName}
-                  </span>
-                  <span className="mono text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                    {selectedPacket.byteLength} B
-                    {selectedPacket.turnaroundMs !== undefined &&
-                      ` · RTT ${selectedPacket.turnaroundMs}ms`}
-                  </span>
+
+            <div
+              className="snx-panel shrink-0 min-h-0 flex flex-col rounded-xl p-3.5 overflow-auto mt-2 lg:mt-0"
+              style={{ width: undefined, maxWidth: '100%', flexBasis: `${inspectorWidth}px` }}
+            >
+              {!selectedPacket ? (
+                <div className="flex flex-col h-full">
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      onClick={() => setInspectorOpen(false)}
+                      className="snx-btn p-1"
+                      title="패킷 해독 패널 접기"
+                    >
+                      <PanelRightClose className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                  <div className="m-auto text-xs" style={{ color: 'var(--text-muted)' }}>
+                    패킷을 선택하면 바이트 구조와 필드가 표시됩니다.
+                  </div>
                 </div>
+              ) : (
+                <div className="flex flex-col gap-3.5">
+                  <div>
+                    <div className="flex items-center justify-between gap-2 text-xs mb-1.5">
+                      <span className="font-semibold flex items-center gap-1.5 min-w-0 truncate">
+                        <span
+                          className="w-2 h-2 rounded-full shrink-0"
+                          style={{ backgroundColor: selectedPacket.portColor }}
+                        />
+                        <span className="truncate">
+                          #{selectedPacket.seq} · {selectedPacket.protocolName}
+                        </span>
+                      </span>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <span className="mono text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                          {selectedPacket.byteLength} B
+                          {selectedPacket.turnaroundMs !== undefined &&
+                            ` · RTT ${selectedPacket.turnaroundMs}ms`}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setInspectorOpen(false)}
+                          className="snx-btn p-1"
+                          title="패킷 해독 패널 접기"
+                        >
+                          <PanelRightClose className="w-3 h-3" />
+                        </button>
+                      </div>
+                    </div>
                 <div
                   className="text-xs rounded-lg p-2.5"
                   style={{
@@ -984,7 +1305,9 @@ export const PacketInspectorView: React.FC<PacketInspectorViewProps> = ({
               </div>
             </div>
           )}
-        </div>
+            </div>
+          </>
+        )}
       </div>
     </div>
   );
@@ -1048,3 +1371,34 @@ function formatTimeMs(ts: number): string {
   const ms = String(d.getMilliseconds()).padStart(3, '0');
   return `${hh}:${mm}:${ss}.${ms}`;
 }
+
+const HighlightedText: React.FC<{
+  text: string;
+  rules: CompiledHighlightRule[];
+  searchRegex: RegExp | null;
+}> = ({ text, rules, searchRegex }) => {
+  const segments = tokenizeHighlights(text, rules, searchRegex);
+  if (segments.length === 1 && !segments[0].highlight) {
+    return <>{text}</>;
+  }
+  return (
+    <>
+      {segments.map((seg, i) =>
+        seg.highlight ? (
+          <span
+            key={i}
+            className="font-semibold"
+            style={{
+              backgroundColor: 'transparent',
+              color: seg.highlight.text,
+            }}
+          >
+            {seg.text}
+          </span>
+        ) : (
+          <React.Fragment key={i}>{seg.text}</React.Fragment>
+        )
+      )}
+    </>
+  );
+};
